@@ -600,6 +600,11 @@ object Actions {
         return ok()
     }
 
+    /**
+     * 關掉橫幅最前面的那一則通知（「知道了」／自動關閉都會走這裡）。
+     *
+     * 只移除一則：移除後橫幅會自動顯示佇列裡的下一則，直到清空為止。
+     */
     fun dismissUi(state: GameState): ActionResult {
         if (state.uiQueue.isNotEmpty()) state.uiQueue.removeAt(0)
         return ok()

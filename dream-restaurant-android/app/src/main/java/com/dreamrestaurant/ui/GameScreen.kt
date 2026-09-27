@@ -74,6 +74,18 @@ private const val KIND_CUSTOMER = 2
 private const val KIND_STAFF = 3
 private const val KIND_WALKER = 4
 
+/** toast 通知停留時間（與修正前一致） */
+private const val TOAST_HOLD_MS = 3000L
+
+/**
+ * 需要玩家按「知道了」的通知（事件／打烊／週結算／破產…）最多停留多久。
+ *
+ * 網頁版把這些做成 modal，沒按就不會前進；手機版是橫幅，如果玩家不理它，
+ * 佇列後面的通知（含打烊結算）就全部堵住。給一個上限當安全網 ——
+ * 正常情況下玩家會先按掉，不會看到它自動消失。
+ */
+private const val NOTICE_STUCK_MS = 20_000L
+
 private class RObj(val depth: Float, val kind: Int, val idx: Int, val chair: Boolean = false)
 
 /**
@@ -106,26 +118,35 @@ fun GameScreen(runner: GameRunner) {
         }
     }
 
+    /**
+     * 通知橫幅顯示的是 `uiQueue` 的最前面那一則。
+     *
+     * `UiMsg` 是一般 class（**身分相等**，不是 data class），所以佇列只要有任何增減，
+     * `firstOrNull()` 拿到的就是另一個實例 —— 這是我們要的：`LaunchedEffect(uiMsg)`
+     * 只會在看到「不同的一則通知」時重啟，上一則的計時器自然作廢，
+     * 不會因為佇列其他變動而被誤取消。
+     *
+     * 每一則通知都有自己的生命週期：toast 3 秒自動關閉（與原本一致），
+     * 其餘類型等玩家按「知道了」，但都給一個上限（[NOTICE_STUCK_MS]），
+     * 因此任何通知都不可能永遠卡在佇列最前面把後面全部堵住。
+     */
     val uiMsg = state.uiQueue.firstOrNull()
-    LaunchedEffect(uiMsg, runner) {
-        if (uiMsg != null) {
-            // 對齊 main.js 的 processUiQueue() 音效分支
-            when (uiMsg.type) {
-                "dayEnd", "settle" -> GameAudio.sfx("settle")
-                "starUp", "annualAward" -> GameAudio.sfx("star")
-                "gameover" -> GameAudio.sfx("alarm")
-                "event" -> GameAudio.sfx(if (uiMsg.kind == "negative") "alarm" else "coin")
-                else -> when (uiMsg.kind) {
-                    "bad" -> GameAudio.sfx("error")
-                    "good" -> GameAudio.sfx("coin")
-                    else -> GameAudio.sfx("click")
-                }
-            }
-            if (uiMsg.type == "toast" && uiMsg.message.isNotEmpty()) {
-                delay(3000)
-                runner.dispatch(GameAction.DismissUi)
+    LaunchedEffect(uiMsg) {
+        if (uiMsg == null) return@LaunchedEffect
+        // 對齊 main.js 的 processUiQueue() 音效分支
+        when (uiMsg.type) {
+            "dayEnd", "settle" -> GameAudio.sfx("settle")
+            "starUp", "annualAward" -> GameAudio.sfx("star")
+            "gameover" -> GameAudio.sfx("alarm")
+            "event" -> GameAudio.sfx(if (uiMsg.kind == "negative") "alarm" else "coin")
+            else -> when (uiMsg.kind) {
+                "bad" -> GameAudio.sfx("error")
+                "good" -> GameAudio.sfx("coin")
+                else -> GameAudio.sfx("click")
             }
         }
+        delay(if (uiMsg.type == "toast") TOAST_HOLD_MS else NOTICE_STUCK_MS)
+        runner.dispatch(GameAction.DismissUi)
     }
 
     // 音訊：AudioTrack 在第一次互動（首次 sfx）時才建立，跟 Web 版等使用者手勢才開聲一樣
