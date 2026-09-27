@@ -48,6 +48,14 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            // debug 也用專案金鑰簽章：這樣 debug 與 release 可以互相覆蓋安裝，
+            // 不會再出現 INSTALL_FAILED_UPDATE_INCOMPATIBLE（沒有 keystore.properties
+            // 時回退到 AGP 預設的 debug 金鑰，仍然可以安裝）。
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 

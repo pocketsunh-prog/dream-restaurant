@@ -127,8 +127,20 @@ object GameAudio {
         }
     }
 
+    /**
+     * 每個事件「一定要聽到」的環境音效（與 TTS 台詞並存，不受 TTS 成敗影響）。
+     *   ・order：服務生接單 → 開火炒菜（wok）
+     *   ・cash ：客人取帳單結帳 → 銅板聲（coin）
+     */
+    private val EVENT_SFX: Map<String, String> = mapOf(
+        "order" to "wok",
+        "cash" to "coin"
+    )
+
     /** 播一句日語；TTS 不可用時改播替代音效 */
     fun speak(event: String) {
+        // イベント固有の環境音效：語音（TTS）の有無に關係なく必ず鳴らす
+        EVENT_SFX[event]?.let { sfx(it) }
         if (!enabled || !voiceEnabled || !active) return
         val text = PHRASES[event] ?: return
         val now = SystemClock.uptimeMillis()
@@ -274,6 +286,7 @@ object GameAudio {
         if (!enabled || !active) return
         start()
         if (!started) return
+        Log.d(TAG, "sfx $name")
         val pattern = SFX[name] ?: SFX["click"] ?: return
         val base = cursor + LEAD
         synchronized(lock) {
@@ -420,6 +433,24 @@ private val SFX: Map<String, List<Op>> = buildMap {
         "bell", listOf(
             toneOp(0.0, 1320.0, 0.5, WAVE_TRIANGLE, 0.24),
             toneOp(0.02, 1980.0, 0.4, WAVE_SINE, 0.12)
+        )
+    )
+    // 服務生接單：鍋氣／開火炒菜（噪音爆 + 兩段亮色滑音）
+    put(
+        "wok", listOf(
+            noiseOp(0.0, 0.38, 0.20, 1500.0),
+            noiseOp(0.05, 0.22, 0.12, 2600.0),
+            toneOp(0.0, 240.0, 0.12, WAVE_SAW, 0.10, slideTo = 420.0),
+            toneOp(0.14, 1200.0, 0.16, WAVE_TRIANGLE, 0.06, slideTo = 1800.0)
+        )
+    )
+    // 結帳／收帳單：銅板落櫃檯（三聲短促金屬琶音）
+    put(
+        "coin", listOf(
+            toneOp(0.0, 1568.0, 0.09, WAVE_TRIANGLE, 0.20),
+            toneOp(0.06, 2093.0, 0.10, WAVE_TRIANGLE, 0.17),
+            toneOp(0.13, 2637.0, 0.16, WAVE_TRIANGLE, 0.13),
+            noiseOp(0.0, 0.06, 0.10, 3200.0)
         )
     )
     put(
