@@ -27,6 +27,7 @@ import {
 } from './sprites.js';
 import { bakeStreet, shopMaskPoly, streetTheme, drawStreetLampPools, drawGroundWeather } from './streetfx.js';
 import { getDish } from '../data/dishes.js';
+import { furnitureById } from '../data/furniture.js';
 import {
   materialsOf, projectedPattern, FLOOR_BASIS, WALL_L_BASIS, WALL_R_BASIS,
 } from './materials.js';
@@ -1399,29 +1400,16 @@ export class FloorRenderer {
       else if (this.tileAt(num(item.x, 0) - 1, num(item.y, 0)) === 'wall') wall = 'W';
     }
     const dishes = this._dishes ? this._dishes[item.uid] : null;
-    // 椅子：有人坐 → 往外拉一點；空椅 → 稍微收進桌下（依 sim.customers[].seat）
-    const isChair = key.indexOf('chair_') === 0 || key === 'sofa';
-    const seatOccupied = !!(isChair && this._seats && this._seats.has(`${Math.round(num(item.x, 0))},${Math.round(num(item.y, 0))}`));
-    // 椅子往外挪：座位格緊貼桌子，貼圖中心會壓到桌面 → 沿「桌心 → 椅子」方向外推 18px
-    // （只影響繪製，不動 layout 與座位計算）
-    let chairDx = 0;
-    let chairDy = 0;
-    if (isChair && (item.tableUid || item.chairFor) && S && S.layout && Array.isArray(S.layout.items)) {
-      const tb = S.layout.items.find((x) => x && x.uid === (item.tableUid || item.chairFor));
-      if (tb) {
-        const c0 = footprintCenter(num(item.x, 0), num(item.y, 0), w, h);
-        const t0 = footprintCenter(num(tb.x, 0), num(tb.y, 0), num(tb.w, 1) || 1, num(tb.h, 1) || 1);
-        const ddx = c0.px - t0.px;
-        const ddy = c0.py - t0.py;
-        const len = Math.sqrt(ddx * ddx + ddy * ddy) || 1;
-        chairDx = Math.round((ddx / len) * 18);
-        chairDy = Math.round((ddy / len) * 18);
-      }
-    }
-    const box = drawFurniture(ctx, item.typeId, c.px + chairDx, c.py + chairDy, {
+    const tableDef = furnitureById(item.typeId);
+    const isTable = !!(tableDef && tableDef.category === 'table');
+    // 桌椅套組：椅子是這件傢俱自己的資料（item.chairs），畫在各自的格子上。
+    // 舊版椅子是獨立品項、靠 tableUid/chairFor 找到母桌再整張往外推 18px；
+    // 合併之後每個座位都有自己的格子與面向，直接依座標畫就好，也不需要推。
+    const chairSeats = isTable && Array.isArray(item.chairs) ? item.chairs : [];
+    const chairKey = tableDef && /_b$/.test(String(item.typeId)) ? 'chair_soft' : 'chair_wood';
+    const box = drawFurniture(ctx, item.typeId, c.px, c.py, {
       w, h,
-      // 椅子優先用 sim 算好的 rotAuto 面向桌子；玩家手動轉過的不會有 rotAuto
-      rot: item.rotAuto != null ? item.rotAuto : item.rot,
+      rot: item.rot,
       frame,
       broken: !!item.broken || (isStove && !!(eq && eq.stove)),
       seats: num(item.seats, 0),
@@ -1432,17 +1420,29 @@ export class FloorRenderer {
       accent,
       // 光影開關：傢俱的接觸陰影
       shadows: fxx.shadows,
-      // 同型椅子不要 100% 一模一樣（座標 hash → 4 種座墊/木紋變化）
-      variant: isChair ? (hashCode32(Math.round(num(item.x, 0)) * 73856093 ^ (Math.round(num(item.y, 0)) * 19349663)) >>> 5) & 3 : 0,
-      seatPull: isChair ? (seatOccupied ? -30 : 22) : 0,
-      seatOccupied,
       out: rec.box,
     });
+    // 套組自帶的椅子：一個座位一張，空椅收進去、有人坐就往外拉
+    for (let si = 0; si < chairSeats.length; si++) {
+      const seat = chairSeats[si];
+      const occupied = !!(this._seats && this._seats.has(`${Math.round(num(seat.x, 0))},${Math.round(num(seat.y, 0))}`));
+      const cc = this.footprintCenter(num(seat.x, 0), num(seat.y, 0), 1, 1);
+      drawFurniture(ctx, chairKey, cc.px, cc.py, {
+        w: 1, h: 1,
+        rot: seat.facing || 'S',
+        frame,
+        broken: false,
+        shadows: fxx.shadows,
+        variant: (hashCode32(Math.round(num(seat.x, 0)) * 73856093 ^ (Math.round(num(seat.y, 0)) * 19349663)) >>> 5) & 3,
+        seatPull: occupied ? -30 : 22,
+        seatOccupied: occupied,
+      });
+    }
     void S;
     if (box && this._hitItemsN < 512) {
       rec.item = item;
-      rec.dxW = chairDx;
-      rec.dyW = chairDy;
+      rec.dxW = 0;
+      rec.dyW = 0;
       this._hitItems[this._hitItemsN] = rec;
       this._hitItemsN++;
     }

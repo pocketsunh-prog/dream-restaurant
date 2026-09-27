@@ -2,50 +2,66 @@
 // 《夢幻西餐廳》傢俱／設備資料表（欄位形狀依 docs/ARCHITECTURE.md §2.4）
 //
 // 詞彙表：
-//   category   : table | chair | counter | decor | equipment | restroom | kitchen
+//   category   : table | counter | decor | equipment | restroom | kitchen
 //   style      : nightmarket | harbor | office | nightmarket2 | mall | fashion | plain
 //                （style 與 LOCATIONS[].decorStyle 相符時，裝潢分數才算滿分；'plain' 通用）
 //   seatFacing : ['N','S','E','W'] 的子集合
 //   設備與事件的關聯：cctv / infrared_sensor / fire_extinguisher / fire_system / security_host
 //                （EVENTS[].mitigateBy 會引用這些 id）
+//
+// ## 桌椅是「一件」傢俱
+//
+// 桌椅套組（`table_set_*`）＝桌子 + 自己那幾張椅子，**一個 id、一個價格、一個腳印、一個座位數**。
+// 以前椅子是獨立的 `chair_*` 品項、由 autoPlaceChairs 另外配上去，造成三個問題：
+//   1. 玩家買一張桌子卻拿到一堆看不見來源的椅子（退款、拆除、搬家都要特別處理）；
+//   2. 椅子的佔用格和母桌的腳印可能互相重疊，collision / 座位判定很容易走鐘；
+//   3. 椅子的美術尺度是獨立的，和桌子、坐姿小人湊不成一組比例。
+// 現在椅子是套組自己的資料（`chairs` = 附幾張椅子），座位座標由 sim/build.js 依
+// 桌子腳印推導（見 chairSpotsForTable），所以不需要額外的品項與 uid。
+//
+// 價格維持和「舊的桌子單價」一樣：椅子是附贈的，不動經濟平衡（舊版玩家另外買
+// 椅子的錢在這次改版不追討）。
+//
+// 舊存檔：id 由 core/state.js#migrate 對映（table_4b → table_set_4b 等），
+// 舊的獨立 `chair_*` 品項會被折進母桌的座位清單後移除。
 
 export const FURNITURE = [
-  // ────────────────────────────── 桌子 table（7） ──────────────────────────────
+  // ─────────────────── 桌椅套組 table（7）：桌子 + 自己的椅子 ───────────────────
   {
-    id: 'table_2a', name: '二人方桌', category: 'table',
-    w: 1, h: 1, price: 900, seats: 2, seatFacing: ['N', 'S'],
+    id: 'table_set_2a', name: '二人方桌', category: 'table',
+    w: 1, h: 1, price: 900, seats: 2, chairs: 2, seatFacing: ['N', 'S'],
     decorScore: 4, style: 'nightmarket', blocks: true, needsAdjacentFloor: true, durability: 100,
-    desc: '夜市攤風格的小方桌，情侶剛好面對面。'
+    desc: '夜市攤風格的小方桌，附兩張板凳，情侶剛好面對面。'
   },
   {
-    id: 'table_4a', name: '四人圓桌', category: 'table',
-    w: 2, h: 2, price: 2200, seats: 4, seatFacing: ['N', 'S', 'E', 'W'],
+    id: 'table_set_4a', name: '四人圓桌', category: 'table',
+    w: 2, h: 2, price: 2200, seats: 4, chairs: 4, seatFacing: ['N', 'S', 'E', 'W'],
     decorScore: 6, style: 'nightmarket', blocks: true, needsAdjacentFloor: true, durability: 110,
-    desc: '一家四口剛剛好，夜市裡最常見的那種。'
+    desc: '一家四口剛剛好，四張板凳跟著桌子一起來。'
   },
   {
-    id: 'table_6a', name: '六人長桌', category: 'table',
-    w: 2, h: 2, price: 3600, seats: 6, seatFacing: ['N', 'S', 'E', 'W'],
+    id: 'table_set_6a', name: '六人長桌', category: 'table',
+    w: 2, h: 2, price: 3600, seats: 6, chairs: 6, seatFacing: ['N', 'S', 'E', 'W'],
     decorScore: 7, style: 'nightmarket', blocks: true, needsAdjacentFloor: true, durability: 120,
-    desc: '同學會與公司聚餐的首選，拚桌才熱鬧。'
+    desc: '同學會與公司聚餐的首選，六張板凳圍一圈。'
   },
   {
-    id: 'table_2b', name: '二人雅座', category: 'table',
-    w: 1, h: 1, price: 3200, seats: 2, seatFacing: ['N', 'S'],
+    id: 'table_set_2b', name: '二人雅座', category: 'table',
+    w: 1, h: 1, price: 3200, seats: 2, chairs: 2, seatFacing: ['N', 'S'],
     decorScore: 10, style: 'fashion', blocks: true, needsAdjacentFloor: true, durability: 130,
-    desc: '鋪著白色桌巾的小圓桌，燈光一暗就有氣氛。'
+    desc: '鋪著白色桌巾的小圓桌，配兩張沙發座椅，燈光一暗就有氣氛。'
   },
   {
-    id: 'table_4b', name: '四人雅桌', category: 'table',
-    w: 2, h: 2, price: 5600, seats: 4, seatFacing: ['N', 'S', 'E', 'W'],
+    id: 'table_set_4b', name: '四人雅桌', category: 'table',
+    w: 2, h: 2, price: 5600, seats: 4, chairs: 4, seatFacing: ['N', 'S', 'E', 'W'],
     decorScore: 14, style: 'fashion', blocks: true, needsAdjacentFloor: true, durability: 150,
-    desc: '桌面鑲著深色木紋，擺在哪裡都顯得高級。'
+    desc: '桌面鑲著深色木紋，四張沙發座椅擺在哪裡都顯得高級。'
   },
   {
-    id: 'table_6b', name: '六人宴會桌', category: 'table',
-    w: 2, h: 2, price: 8800, seats: 6, seatFacing: ['N', 'S', 'E', 'W'],
+    id: 'table_set_6b', name: '六人宴會桌', category: 'table',
+    w: 2, h: 2, price: 8800, seats: 6, chairs: 6, seatFacing: ['N', 'S', 'E', 'W'],
     decorScore: 18, style: 'mall', blocks: true, needsAdjacentFloor: true, durability: 170,
-    desc: '百貨公司等級的大桌，連轉盤都是亮晶晶的。'
+    desc: '百貨公司等級的大桌，連轉盤都是亮晶晶的，六張椅子成套。'
   },
   {
     // 八人宴會長桌：腳印 2 寬 × 3 高（沿用既有的桌椅配對規則，只是多一排）。
@@ -54,31 +70,15 @@ export const FURNITURE = [
     // 北 2＋南 2＋西 3＋東 3＝10 個候選位，扣掉牆邊／走道不足的仍能坐滿 8 人；
     // 3×2 的候選位落在「北 3＋南 3＋西 2＋東 2」，在北側靠牆或與鄰桌太近的排法會湊不滿。
     // 實際配置點：開局平面圖 (20,13)（第三排右側），景點格局見 src/sim/build.js#LAYOUT_VARIANTS 的 items。
-    id: 'table_8b', name: '八人宴會長桌', category: 'table',
-    w: 2, h: 3, price: 12500, seats: 8, seatFacing: ['N', 'S', 'E', 'W'],
+    id: 'table_set_8b', name: '八人宴會長桌', category: 'table',
+    w: 2, h: 3, price: 12500, seats: 8, chairs: 8, seatFacing: ['N', 'S', 'E', 'W'],
     decorScore: 20, style: 'mall', blocks: true, needsAdjacentFloor: true, durability: 190,
-    desc: '兩排長桌併起來的氣派大桌，旅行團與大家族一坐滿就是八個人。'
+    desc: '兩排長桌併起來的氣派大桌，八張椅子隨桌附上，旅行團一坐滿就是八個人。'
   },
 
-  // ────────────────────────────── 椅子 chair（3） ──────────────────────────────
-  {
-    id: 'chair_wood', name: '木頭板凳', category: 'chair',
-    w: 1, h: 1, price: 250, seats: 1, seatFacing: ['N', 'S', 'E', 'W'],
-    decorScore: 3, style: 'nightmarket', blocks: false, needsAdjacentFloor: true, durability: 90,
-    desc: '坐久了會屁股痛，但便宜耐操又不怕摔。'
-  },
-  {
-    id: 'chair_iron', name: '鐵管椅', category: 'chair',
-    w: 1, h: 1, price: 420, seats: 1, seatFacing: ['N', 'S', 'E', 'W'],
-    decorScore: 4, style: 'plain', blocks: false, needsAdjacentFloor: true, durability: 120,
-    desc: '疊起來可以堆到天花板，小吃店的好朋友。'
-  },
-  {
-    id: 'chair_sofa', name: '沙發座椅', category: 'chair',
-    w: 1, h: 1, price: 1800, seats: 1, seatFacing: ['N', 'S', 'E', 'W'],
-    decorScore: 9, style: 'fashion', blocks: false, needsAdjacentFloor: true, durability: 140,
-    desc: '一坐下去就不想起來，翻桌率也跟著下降。'
-  },
+  // 椅子已經併進上面的桌椅套組（table_set_*），不再是可購買的獨立品項。
+  // 座位的產生方式見 sim/build.js#chairSpotsForTable；舊存檔的 chair_* 由
+  // core/state.js#migrate 折進母桌後移除。
 
   // ────────────────────────────── 櫃台 counter（2） ──────────────────────────────
   {

@@ -87,16 +87,36 @@ private const val TOAST_HOLD_MS = 3000L
  */
 private const val NOTICE_STUCK_MS = 20_000L
 
-private class RObj(val depth: Float, val kind: Int, val idx: Int, val chair: Boolean = false)
+/**
+ * 一件可繪製物件的排序鍵。
+ *
+ * [depth] 是桌心／人物座標的 (x + y)，決定前後；[layer] 是「同一件傢俱內部」的
+ * 疊放序（桌椅套組把桌子的上半部排在最前面，見 [LAY]），同 depth 時由它決定。
+ */
+private class RObj(val depth: Float, val kind: Int, val idx: Int, val layer: Int = 0)
 
 /**
- * 物件排序：先依深度，同深度時椅子要排在同位置的顧客前面（人疊在椅子上）。
+ * 桌椅套組的內部疊放層。桌椅合併成一件傢俱之後，桌子與自己的椅子不可能靠
+ * 「items 的順序」分開了，所以改用這個明確的層級：
+ *
+ *  1. [LAY_BACK]：先畫（＝在後面／桌板下）
+ *  2. [LAY_TABLE]：桌腳、桌板側面
+ *  3. [LAY_MID]：椅子、坐在遠側座位的人、桌板底下的東西
+ *  4. [LAY_FRONT]：最後畫（＝在最前面）——坐著的人的「身體」，以及被桌子
+ *     遮住會很難看的部分；近側（facing S/E）的桌子會把自己排到這一層之後
+ *
+ * 這樣就保留了先前修好的規則：**近側座位的坐姿顧客畫在桌板之後（前面）**、
+ * 遠側座位的顧客畫在桌板之前（被桌板擋住下半身）。
  */
+private const val LAY_BACK = 0
+private const val LAY_MID = 1
+private const val LAY_TABLE = 2
+private const val LAY_FRONT = 3
+
 private fun objCompare(a: RObj, b: RObj): Int {
     if (a.depth != b.depth) return if (a.depth < b.depth) -1 else 1
-    val ka = if (a.chair) KIND_WALKER + 1 else a.kind
-    val kb = if (b.chair) KIND_WALKER + 1 else b.kind
-    if (ka != kb) return ka - kb
+    if (a.layer != b.layer) return a.layer - b.layer
+    if (a.kind != b.kind) return a.kind - b.kind
     return a.idx - b.idx
 }
 
@@ -558,19 +578,25 @@ private fun DrawScope.drawRoom(state: GameState, frame: Long, tm: TextMeasurer) 
             if (layout.tiles[y * gw + x] == "wall") objs.add(RObj(sum.toFloat(), KIND_WALL, y * gw + x))
         }
     }
-    // 已經有客人坐著的座位（依座標比對）：椅子要張貼在桌子邊、不可再外拉，
-    // 否則人會看起來坐在椅子旁邊。同時用來決定座位是否畫成「被坐凹」。
     val occupiedSeats = occupiedSeatPositions(state)
     for ((i, item) in layout.items.withIndex()) {
         val depth = (item.x + item.w / 2f) + (item.y + item.h / 2f)
-        objs.add(RObj(depth, KIND_ITEM, i, chair = isChairItem(item)))
+        // 桌椅套組是一件傢俱：桌板最後畫（見 LAY_*），才不會蓋掉自己的椅子與人
+        val layer = if (furnitureById(item.typeId)?.category == "table") LAY_TABLE else LAY_MID
+        objs.add(RObj(depth, KIND_ITEM, i, layer))
     }
     for ((i, c) in state.sim.customers.withIndex()) {
-        val depth = if (isSeatedState(c.state)) seatedDepth(state, c) else (c.x + c.y).toFloat()
-        objs.add(RObj(depth, KIND_CUSTOMER, i))
+        if (isSeatedState(c.state)) {
+            val seat = seatOfCustomer(state, c)
+            // 近側座位的人要排在桌板之後（前面）；遠側的人排在桌板之前（被擋住下半身）
+            val near = seat != null && SeatArt.occupantDrawsAfterTable(seat.facing)
+            objs.add(RObj(seatedAnchorDepth(seat, c), KIND_CUSTOMER, i, if (near) LAY_FRONT else LAY_MID))
+        } else {
+            objs.add(RObj((c.x + c.y).toFloat(), KIND_CUSTOMER, i, LAY_MID))
+        }
     }
-    for ((i, s) in state.staff.withIndex()) objs.add(RObj((s.x + s.y).toFloat(), KIND_STAFF, i))
-    for ((i, w) in state.sim.walkers.withIndex()) objs.add(RObj((w.x + w.y).toFloat(), KIND_WALKER, i))
+    for ((i, s) in state.staff.withIndex()) objs.add(RObj((s.x + s.y).toFloat(), KIND_STAFF, i, LAY_MID))
+    for ((i, w) in state.sim.walkers.withIndex()) objs.add(RObj((w.x + w.y).toFloat(), KIND_WALKER, i, LAY_MID))
     objs.sortWith { a, b -> objCompare(a, b) }
 
     // 接地陰影先畫一輪，才不會蓋到別的物件
@@ -578,10 +604,15 @@ private fun DrawScope.drawRoom(state: GameState, frame: Long, tm: TextMeasurer) 
         KIND_ITEM -> {
             val item = layout.items[o.idx]
             val cx = Iso.at(item.x - 0.5f + item.w / 2f, item.y - 0.5f + item.h / 2f)
-            // 椅子半張在桌下，整體外框的陰影會蓋到桌腳：改用椅腳自己的小橢圓
-            val rx = if (o.chair) 11f else (item.w + item.h) * Iso.HALF_W * 0.40f + 3f
-            val ry = if (o.chair) 4.6f else rx * 0.42f
-            contactShadow(cx, rx, ry, 0.30f)
+            val rx = (item.w + item.h) * Iso.HALF_W * 0.40f + 3f
+            contactShadow(cx, rx, rx * 0.42f, 0.30f)
+            // 桌椅套組的每張椅子都有自己的接地陰影（椅腳小橢圓）
+            if (furnitureById(item.typeId)?.category == "table") {
+                for (st in chairStagesOf(item)) {
+                    val c = Iso.at(st.cx.toFloat(), st.cy.toFloat())
+                    contactShadow(c, 11f, 4.6f, 0.30f)
+                }
+            }
         }
         KIND_CUSTOMER -> {
             val c = state.sim.customers[o.idx]
@@ -607,14 +638,14 @@ private fun DrawScope.drawRoom(state: GameState, frame: Long, tm: TextMeasurer) 
             KIND_ITEM -> {
                 val item = layout.items[o.idx]
                 val def = furnitureById(item.typeId)
-                if (isChairItem(item)) {
-                    drawChair(item, occupied = occupiedSeats.contains(seatKey(item.x, item.y)))
-                } else {
-                    val palette = paletteFor(def?.category)
-                    val h = heightFor(def?.category)
-                    val top = if (item.broken) Color(0xFFef5350) else palette.first
-                    drawBox(item.x, item.y, item.w, item.h, h, top, palette.second, palette.third)
+                val palette = paletteFor(def?.category)
+                val h = heightFor(def?.category)
+                val top = if (item.broken) Color(0xFFef5350) else palette.first
+                // 桌椅套組：每張椅子都坐在自己的格子上、面向母桌（木頭色系）
+                for (st in chairStagesOf(item)) {
+                    drawChair(st, occupied = occupiedSeats.contains(seatKey(st.cx, st.cy)), pal = CHAIR_PAL)
                 }
+                drawBox(item.x, item.y, item.w, item.h, h, top, palette.second, palette.third)
             }
             KIND_CUSTOMER -> drawCustomer(state, state.sim.customers[o.idx], o.idx, frame, tm)
             KIND_STAFF -> drawStaff(state.staff[o.idx], o.idx, frame)
@@ -848,27 +879,40 @@ private fun DrawScope.drawPuddles(layout: com.dreamrestaurant.sim.Layout, frame:
 /* ------------------------------------------------------- 椅子（等角小件） */
 
 /**
- * 椅子尺寸（邏輯像素）。
+ * 椅子與桌椅套組的尺寸（邏輯像素）。
  *
  * 格子是 64×32，一格塞一張椅子會太小（約桌子寬的 1/4），
  * 所以視覺上讓椅子超出自己的格子到 [SeatArt.CHAIR_R]（＝半個椅子寬 0.72 格），
  * 邏輯 footprint 仍是 1×1，不影響走道與座位判定。
  *
- * 尺寸常數全部集中在 [SeatArt]（純資料，有單元測試釘住），
- * 這裡只用別名讓繪圖程式碼保持簡短。
+ * **所有尺寸都集中在 [SeatArt]，而且全部由同一把尺（每公尺幾個邏輯像素）
+ * 推導**（桌子 0.75 m、椅面 0.45 m、椅背 0.88 m、站姿 1.44 m）。這裡只用別名
+ * 讓繪圖程式碼保持簡短；`SeatArtTest` 會釘住這些數字之間的關係。
  */
-private const val CHAIR_R = SeatArt.CHAIR_R          // 椅子半寬（格）
-private const val CHAIR_LEG = SeatArt.CHAIR_LEG      // 椅腳粗
-private const val CHAIR_SEAT_H = SeatArt.CHAIR_SEAT_H // 椅面高（腳長）＝坐姿髖部高度
-private const val CHAIR_SLAB = SeatArt.CHAIR_SLAB    // 椅面厚
-private const val CHAIR_BACK_H = SeatArt.CHAIR_BACK_H // 椅背從椅面再往上
-private const val CHAIR_BACK_IN = SeatArt.CHAIR_BACK_IN // 椅背兩根柱從兩端往內縮的比例
-private const val CHAIR_PUSH = SeatArt.CHAIR_PUSH    // 往背向桌心推出去的距離（格）
-private const val CHAIR_OCCUPANT_LIFT = SeatArt.CHAIR_OCCUPANT_LIFT // 近側座位的人的額外深度
-private const val SEAT_SINK = SeatArt.SEAT_SINK      // 坐墊被壓下的量
+private val CHAIR_R = SeatArt.CHAIR_R          // 椅子半寬（格）
+private val CHAIR_LEG = SeatArt.CHAIR_LEG      // 椅腳粗
+private val CHAIR_SEAT_H = SeatArt.CHAIR_SEAT_H // 椅面高（腳長）＝坐姿髖部高度
+private val CHAIR_SLAB = SeatArt.CHAIR_SLAB    // 椅面厚
+private val CHAIR_BACK_H = SeatArt.CHAIR_BACK_H // 椅背從椅面再往上
+private val CHAIR_BACK_IN = SeatArt.CHAIR_BACK_IN // 椅背兩根柱從兩端往內縮的比例
+private val CHAIR_PUSH = SeatArt.CHAIR_PUSH    // 往背向桌心推出去的距離（格）
+private val CHAIR_OCCUPANT_LIFT = SeatArt.CHAIR_OCCUPANT_LIFT // 近側座位的人的額外深度
+private val SEAT_SINK = SeatArt.SEAT_SINK      // 坐墊被壓下的量
 
-private fun isChairItem(item: com.dreamrestaurant.sim.Item): Boolean =
-    furnitureById(item.typeId)?.category == "chair"
+/**
+ * 一張要畫的椅子（桌椅套組內部的一張）。
+ *
+ * 椅子不再是獨立的 layout item，所以繪圖層需要的最小資料就是這三個欄位：
+ * 它自己的格子 ([cx], [cy]) 與面向哪一邊 ([facing]，＝桌子在那一側）。
+ */
+private class ChairStage(val cx: Int, val cy: Int, val facing: String)
+
+/** 這件傢俱要畫的椅子（只有桌椅套組會有；其他傢俱回空清單） */
+private fun chairStagesOf(item: com.dreamrestaurant.sim.Item): List<ChairStage> {
+    val list = item.chairs ?: return emptyList()
+    if (list.isEmpty()) return emptyList()
+    return list.map { ChairStage(it.x, it.y, it.facing) }
+}
 
 /** 座標 → 座位 key（與 [occupiedSeatPositions] 對齊） */
 private fun seatKey(x: Int, y: Int): Long = x.toLong() shl 32 or (y.toLong() and 0xFFFFFFFFL)
@@ -895,27 +939,31 @@ private fun occupiedSeatPositions(state: GameState): HashSet<Long> {
     return out
 }
 
-/**
- * 椅子朝向：`rotAuto`（由 `orientChairs` 依相鄰桌子算出來）優先，
- * 沒有的話退回手動的 `rot`。回傳 "S"/"E"/"N"/"W"，代表「椅子面向哪一邊」（＝桌子在那一側）。
- */
-private fun chairFacingOf(item: com.dreamrestaurant.sim.Item): String = rotToFacing(item.rotAuto ?: item.rot)
-
 private fun rotToFacing(rot: Int): String = when (rot and 3) {
     0 -> "S"; 1 -> "E"; 2 -> "N"; else -> "W"
 }
 
-/** 顧客目前坐的那張椅子（依座標找），找不到回 null */
-private fun chairAt(state: GameState, cx: Double, cy: Double): com.dreamrestaurant.sim.Item? {
-    val x = Math.round(cx).toInt()
-    val y = Math.round(cy).toInt()
-    return state.layout.items.firstOrNull { isChairItem(it) && it.x == x && it.y == y }
+/**
+ * 顧客目前坐的那張椅子（桌椅套組自己帶的椅子，依座標找），找不到回 null。
+ *
+ * 舊版椅子是獨立品項，這裡得掃整個 layout.items；現在只要掃桌椅套組的 chairs。
+ */
+private fun seatOfCustomer(
+    state: GameState, c: com.dreamrestaurant.core.Customer
+): ChairStage? {
+    val x = Math.round(c.x).toInt()
+    val y = Math.round(c.y).toInt()
+    for (item in state.layout.items) {
+        val st = chairStagesOf(item).firstOrNull { it.cx == x && it.cy == y }
+        if (st != null) return st
+    }
+    return null
 }
 
 /**
  * 這張椅子背向桌子（＝離桌心最遠）的方向，單位向量。
  *
- * `chairFacingOf` 是「椅子面向哪一邊（桌子在那一側）」，所以椅背在反方向：
+ * `facing` 是「椅子面向哪一邊（桌子在那一側）」，所以椅背在反方向：
  * 面向 S（桌子在南）→ 椅背在北 (0,-1)；面向 E（桌子在東）→ 椅背在西 (-1,0)。
  */
 private fun chairBackDir(facing: String): Offset {
@@ -924,38 +972,27 @@ private fun chairBackDir(facing: String): Offset {
 }
 
 /** 坐著的人要跟椅子一起往外推的量（與 [drawChair] 的 CHAIR_PUSH 同一個方向） */
-private fun chairPushOf(chair: com.dreamrestaurant.sim.Item?): Offset {
-    val back = chairBackDir(chairFacingOf(chair ?: return Offset.Zero))
+private fun chairPushOf(seat: ChairStage?): Offset {
+    if (seat == null) return Offset.Zero
+    val back = chairBackDir(seat.facing)
     return Offset(back.x * CHAIR_PUSH, back.y * CHAIR_PUSH)
 }
 
-/**
- * 這個座位的坐姿顧客是不是要排到桌子**之後**再畫（見 [SeatArt.occupantDrawsAfterTable]）。
- *
- * 桌子 depth 較大的那一側（facing S / E）：桌子本來會蓋掉整個顧客，
- * 改成讓顧客後畫，桌板就只會遮住本來就該遮住的下半身。
- */
-private fun occupantDrawsAfterTable(chair: com.dreamrestaurant.sim.Item?): Boolean {
-    if (chair == null) return false
-    return SeatArt.occupantDrawsAfterTable(chairFacingOf(chair))
-}
-
 /** 坐著的人這一幀要用的 z 深度：椅子深度，近側再往後加 [CHAIR_OCCUPANT_LIFT]。 */
-private fun seatedDepth(state: GameState, c: com.dreamrestaurant.core.Customer): Float {
-    val chair = chairAt(state, c.x, c.y) ?: return (c.x + c.y).toFloat()
-    val base = (chair.x + chair.w / 2f) + (chair.y + chair.h / 2f)
-    return if (occupantDrawsAfterTable(chair)) base + CHAIR_OCCUPANT_LIFT else base + 0.1f
+private fun seatedAnchorDepth(seat: ChairStage?, c: com.dreamrestaurant.core.Customer): Float {
+    if (seat == null) return (c.x + c.y).toFloat()
+    val base = seat.cx + seat.cy.toFloat()
+    return if (SeatArt.occupantDrawsAfterTable(seat.facing)) base + CHAIR_OCCUPANT_LIFT else base + 0.1f
 }
 
 /**
  * 畫一張等角椅子：四支腳 → 椅面厚板（木框＋坐墊）→ 背側的椅柱與橫桿。
  *
- * 朝向 [chairFacingOf] 決定椅背立在哪一側（桌子在的那一側），
+ * [st].facing 決定椅背立在哪一側（桌子在的那一側），
  * 所以同一張桌子四周的椅子會自動圍成一圈，人坐上去也剛好背對桌心。
  */
-private fun DrawScope.drawChair(item: com.dreamrestaurant.sim.Item, occupied: Boolean) {
-    val facing = chairFacingOf(item)
-    val pal = paletteFor("chair")
+private fun DrawScope.drawChair(st: ChairStage, occupied: Boolean, pal: Triple<Color, Color, Color>) {
+    val facing = st.facing
     val seatCol = pal.first
     val frameHi = multiply(pal.first, 1.16f)
     val frameLo = pal.second
@@ -966,8 +1003,8 @@ private fun DrawScope.drawChair(item: com.dreamrestaurant.sim.Item, occupied: Bo
     // 否則人會坐在椅子外面（見 [chairPushOf]）。東／西向的椅子也靠這裡修正：
     // 舊寫法把 E/W 的推移方向寫反了，椅子反而被推去撞桌子。
     val push = Offset(d.x * CHAIR_PUSH, d.y * CHAIR_PUSH)
-    val ox = item.x + push.x
-    val oy = item.y + push.y
+    val ox = st.cx + push.x
+    val oy = st.cy + push.y
 
     // 以格子中心為準的四個角（超出格子到 CHAIR_R）→ 回傳格座標 (x, y)
     val k = if (occupied) CHAIR_R * 0.88f else CHAIR_R
@@ -1077,9 +1114,11 @@ private fun DrawScope.drawCustomer(
 ) {
     // 坐著的人畫在椅子位置上：椅子先畫，人疊上去看起來就是坐在椅子上
     val seated = isSeatedState(c.state)
+    // 坐著的人坐在桌椅套組自己的椅子上（椅子已由 drawRoom 先畫）
+    val seat = if (seated) seatOfCustomer(state, c) else null
     val base = Iso.at(c.x, c.y)
     // 坐姿要跟椅子一起被推到桌外（見 CHAIR_PUSH），否則人會黏在桌面上
-    val push = if (seated) chairPushOf(chairAt(state, c.x, c.y)) else Offset.Zero
+    val push = chairPushOf(seat)
     val p = Offset(base.x + push.x * Iso.HALF_W, base.y + push.y * Iso.HALF_H)
     val walking = c.state == "arriving" || c.state == "leaving" ||
         c.state == "angry" || c.state == "toSeat"
@@ -1222,31 +1261,33 @@ private fun DrawScope.drawWalker(w: com.dreamrestaurant.core.Walker) {
  * 髖部高度**不是**這裡的常數，而是由椅面高推導（[seatHipUp]），
  * 所以人一定坐在座板上；這裡只描述「坐在座板上之後，身體往上的比例」。
  */
-private const val SEATED_SCALE = SeatArt.SEATED_SCALE     // 坐姿尺度
-private const val SEAT_TORSO_UP = SeatArt.SEAT_TORSO_UP   // 髖部 → 肩線
-private const val SEAT_NECK_UP = SeatArt.SEAT_NECK_UP     // 肩線 → 頭心
-private const val SEAT_KNEE_UP = SeatArt.SEAT_KNEE_UP     // 膝蓋離地高
-private const val SEAT_KNEE_DX = SeatArt.SEAT_KNEE_DX     // 膝蓋離中線多遠
-private const val SEAT_FOOT_DX = SeatArt.SEAT_FOOT_DX     // 腳掌相對膝蓋再往外
-private const val HEAD_R = SeatArt.HEAD_R                 // 頭半徑
+private val SEATED_SCALE = SeatArt.SEATED_SCALE     // 坐姿尺度
+private val SEAT_TORSO_UP = SeatArt.SEAT_TORSO_UP   // 髖部 → 肩線
+private val SEAT_NECK_UP = SeatArt.SEAT_NECK_UP     // 肩線 → 頭心
+private val SEAT_KNEE_UP = SeatArt.SEAT_KNEE_UP     // 膝蓋離地高
+private val SEAT_KNEE_DX = SeatArt.SEAT_KNEE_DX     // 膝蓋離中線多遠
+private val SEAT_FOOT_DX = SeatArt.SEAT_FOOT_DX     // 腳掌相對膝蓋再往外
+private val HEAD_R = SeatArt.HEAD_R                 // 頭半徑
+private val STAND_HIP_UP = SeatArt.STAND_HIP_UP     // 站姿髖部高
+private val STAND_SHOULDER_UP = SeatArt.STAND_SHOULDER_UP // 站姿肩線高
+private val STAND_HEAD_UP = SeatArt.STAND_HEAD_UP   // 站姿頭心高
+private val STAND_TOP_UP = SeatArt.STAND_TOP_UP     // 站姿身高（腳底 → 頭頂）
+private const val FIG_BODY_K = SeatArt.FIG_BODY_K   // 身體寬度 ÷ 身高
+private const val FIG_LIMB_K = SeatArt.FIG_LIMB_K   // 四肢粗細 ÷ 身高
 
 /**
  * 通用小人：腿（走路擺動）＋身軀＋手臂＋頭＋頭髮（＋可選帽子）。
  *
- * **站姿**（[seated] = false）：腳底 [py] → 頭頂 py − 25.5·scale − 5.2·scale
- * ＝ 身高 40.2 邏輯像素（scale = 1 時）、髖部 10、肩線 20、頭心 25.5。
+ * 所有高度都來自 [SeatArt] 的**同一個世界尺度**（每公尺幾個邏輯像素），
+ * 所以小人、椅子、桌子的比例是同一把尺量出來的：
  *
- * **坐姿**（[seated] = true）：所有高度都由**椅面高 [CHAIR_SEAT_H] 推導**，
- * 所以髖部永遠貼在椅面上的 [SEAT_SINK] 處（人坐在椅子上，不是浮在半空中）：
+ *  站姿：髖部 [SeatArt.STAND_HIP_UP]、肩線 [SeatArt.STAND_SHOULDER_UP]、
+ *        頭心 [SeatArt.STAND_HEAD_UP]、身高 [SeatArt.STAND_TOP_UP]（1.44 m）
+ *  坐姿：髖部 = 椅面高 − 坐墊下沉（[seatHipUp]）、肩線與頭再由髖部往上推；
+ *        膝蓋 [SEAT_KNEE_UP]、腳掌踩在地板上 —— 所以人一定「坐在椅子上」，
+ *        不會浮在半空中，也不會陷進桌子。
  *
- *   hipY  = py − seatHipUp()·scale    （＝椅面高 − 坐墊下沉 = 8.7）
- *   shoY  = hipY − 10.5·scale         （同一條站姿的髖→肩距離，身體比例不變）
- *   headY = shoY −  6.0·scale         （髖→頭 16.5，和站姿的 15.5 同級）
- *   kneeY = py −  4.6·scale           （膝蓋高，大腿往下傾、小腿再垂直落地）
- *   腳掌  = py −  0.8·scale           （踩在地板上）
- *
- * 坐姿身高 = 25.5·scale（比站姿矮約 37%），大腿、小腿、腳掌三段都畫得出來，
- * 所以剪影讀得出來是「一個人坐在椅子上」而不是一條細長條。
+ * 寬度（身軀、四肢、頭）一律 = 身高 × 比例，所以改尺度時整隻小人會等比例縮放。
  */
 private fun DrawScope.drawFigure(
     px: Float, py: Float, scale: Float, frame: Long, seed: Int, walking: Boolean,
@@ -1258,14 +1299,19 @@ private fun DrawScope.drawFigure(
     val bob = if (walking && !seated) kotlin.math.abs(kotlin.math.sin(ph * 2)).toFloat() * 1.3f * scale else 0f
 
     // 坐姿：髖部貼在椅面上（坐墊被壓下 SEAT_SINK），肩線、頭與腿全部由此推導
-    val seat = seatHipUp()
-    val hipY = if (seated) py - seat * scale else py - 10f * scale - bob
-    val shoY = if (seated) hipY - SEAT_TORSO_UP * scale else py - 20f * scale - bob
-    val headY = if (seated) shoY - SEAT_NECK_UP * scale else py - 25.5f * scale - bob
+    val hipY = if (seated) py - seatHipUp() * scale else py - STAND_HIP_UP * scale - bob
+    val shoY = if (seated) hipY - SEAT_TORSO_UP * scale else py - STAND_SHOULDER_UP * scale - bob
+    val headY = if (seated) shoY - SEAT_NECK_UP * scale else py - STAND_HEAD_UP * scale - bob
     val headR = HEAD_R * scale
     val outline = Color(0xFF0e1426)
     val legC = multiply(torso, 0.66f)
     val footY = py - kotlin.math.abs(swing) * 0.3f
+    // 身高（邏輯像素）→ 身體各部位的粗細，這樣改尺度時整隻小人等比例縮放
+    val figH = STAND_TOP_UP
+    val bodyW = figH * FIG_BODY_K * scale
+    val thighW = figH * FIG_LIMB_K * scale
+    val shinW = figH * FIG_LIMB_K * 0.82f * scale
+    val armW = figH * FIG_LIMB_K * 0.68f * scale
 
     if (seated) {
         // 膝蓋與腳掌（兩條腿左右分開，剪影才有「坐著」的下半身）
@@ -1274,43 +1320,47 @@ private fun DrawScope.drawFigure(
         val rkx = px + SEAT_KNEE_DX * scale
         val footXs = SEAT_FOOT_DX * scale
         val footTop = py - 0.8f * scale
+        val hipHalf = bodyW * 0.1f
         // 大腿：髖部 → 膝蓋（往前下方斜，iso 裡「往前」＝畫面往下）
-        drawLine(legC, Offset(px - 1.0f * scale, hipY), Offset(lkx, kneeY), strokeWidth = 4.4f * scale, cap = StrokeCap.Round)
-        drawLine(legC, Offset(px + 1.0f * scale, hipY), Offset(rkx, kneeY), strokeWidth = 4.4f * scale, cap = StrokeCap.Round)
+        drawLine(legC, Offset(px - hipHalf, hipY), Offset(lkx, kneeY), strokeWidth = thighW, cap = StrokeCap.Round)
+        drawLine(legC, Offset(px + hipHalf, hipY), Offset(rkx, kneeY), strokeWidth = thighW, cap = StrokeCap.Round)
         // 小腿：膝蓋 → 腳掌（垂直落地）
-        drawLine(legC, Offset(lkx, kneeY), Offset(lkx - footXs, footTop), strokeWidth = 3.6f * scale, cap = StrokeCap.Round)
-        drawLine(legC, Offset(rkx, kneeY), Offset(rkx + footXs, footTop), strokeWidth = 3.6f * scale, cap = StrokeCap.Round)
+        drawLine(legC, Offset(lkx, kneeY), Offset(lkx - footXs, footTop), strokeWidth = shinW, cap = StrokeCap.Round)
+        drawLine(legC, Offset(rkx, kneeY), Offset(rkx + footXs, footTop), strokeWidth = shinW, cap = StrokeCap.Round)
         // 腳掌：一小段橫線，暗示鞋子踩在地板上
         drawLine(
             multiply(torso, 0.48f),
-            Offset(lkx - footXs - 1.6f * scale, footTop), Offset(lkx - footXs + 2.4f * scale, footTop),
-            strokeWidth = 2.6f * scale, cap = StrokeCap.Round
+            Offset(lkx - footXs - thighW * 0.4f, footTop), Offset(lkx - footXs + thighW * 0.6f, footTop),
+            strokeWidth = shinW * 0.72f, cap = StrokeCap.Round
         )
         drawLine(
             multiply(torso, 0.48f),
-            Offset(rkx + footXs - 2.4f * scale, footTop), Offset(rkx + footXs + 1.6f * scale, footTop),
-            strokeWidth = 2.6f * scale, cap = StrokeCap.Round
+            Offset(rkx + footXs - thighW * 0.6f, footTop), Offset(rkx + footXs + thighW * 0.4f, footTop),
+            strokeWidth = shinW * 0.72f, cap = StrokeCap.Round
         )
     } else {
         // 腳
-        drawLine(legC, Offset(px, hipY), Offset(px - 3.2f * scale + swing, footY), strokeWidth = 3.4f * scale, cap = StrokeCap.Round)
-        drawLine(legC, Offset(px, hipY), Offset(px + 3.2f * scale - swing, footY), strokeWidth = 3.4f * scale, cap = StrokeCap.Round)
+        val legDx = bodyW * 0.30f
+        drawLine(legC, Offset(px, hipY), Offset(px - legDx + swing, footY), strokeWidth = thighW, cap = StrokeCap.Round)
+        drawLine(legC, Offset(px, hipY), Offset(px + legDx - swing, footY), strokeWidth = thighW, cap = StrokeCap.Round)
     }
 
     // 手臂（在身軀底下）：坐姿的手往前伸一點，看起來是靠在膝上／桌邊
     val armC = multiply(torso, 0.82f)
     if (seated) {
-        val handY = py - (SEAT_KNEE_UP - 1.2f) * scale
-        drawLine(armC, Offset(px - 5.6f * scale, shoY + 3.5f * scale), Offset(px - 6.2f * scale, handY), strokeWidth = 3.0f * scale, cap = StrokeCap.Round)
-        drawLine(armC, Offset(px + 5.6f * scale, shoY + 3.5f * scale), Offset(px + 6.2f * scale, handY), strokeWidth = 3.0f * scale, cap = StrokeCap.Round)
+        val handY = py - SEAT_KNEE_UP * scale
+        val armOut = bodyW * 0.5f
+        drawLine(armC, Offset(px - armOut, shoY + bodyW * 0.32f), Offset(px - armOut * 1.1f, handY), strokeWidth = armW, cap = StrokeCap.Round)
+        drawLine(armC, Offset(px + armOut, shoY + bodyW * 0.32f), Offset(px + armOut * 1.1f, handY), strokeWidth = armW, cap = StrokeCap.Round)
     } else {
-        drawLine(armC, Offset(px - 5.5f * scale, shoY + 4f * scale), Offset(px - 6.5f * scale - swing * 0.5f, hipY + 1f), strokeWidth = 2.8f * scale, cap = StrokeCap.Round)
-        drawLine(armC, Offset(px + 5.5f * scale, shoY + 4f * scale), Offset(px + 6.5f * scale + swing * 0.5f, hipY + 1f), strokeWidth = 2.8f * scale, cap = StrokeCap.Round)
+        val armOut = bodyW * 0.5f
+        drawLine(armC, Offset(px - armOut, shoY + bodyW * 0.36f), Offset(px - armOut * 1.2f - swing * 0.5f, hipY + 1f), strokeWidth = armW, cap = StrokeCap.Round)
+        drawLine(armC, Offset(px + armOut, shoY + bodyW * 0.36f), Offset(px + armOut * 1.2f + swing * 0.5f, hipY + 1f), strokeWidth = armW, cap = StrokeCap.Round)
     }
 
     // 身軀：坐姿時往下多畫一點（蓋住髖部與大腿根部，剪影才連成一塊）
-    val bw = 11f * scale
-    val bh = (hipY - shoY) + if (seated) 3.0f * scale else 4f * scale
+    val bw = bodyW
+    val bh = (hipY - shoY) + if (seated) bodyW * 0.28f else bodyW * 0.36f
     val bodyTop = Offset(px - bw / 2f, shoY)
     val bodySize = Size(bw, bh)
     val rad = CornerRadius(bw * 0.45f, bw * 0.45f)
@@ -1318,9 +1368,9 @@ private fun DrawScope.drawFigure(
     // 背心／圍裙
     drawRoundRect(
         multiply(torso, 1.18f),
-        topLeft = Offset(px - bw * 0.28f, shoY + 2f * scale),
+        topLeft = Offset(px - bw * 0.28f, shoY + bw * 0.18f),
         size = Size(bw * 0.56f, bh * 0.72f),
-        cornerRadius = CornerRadius(2f, 2f)
+        cornerRadius = CornerRadius(bw * 0.18f, bw * 0.18f)
     )
     drawRoundRect(outline.copy(alpha = 0.35f), topLeft = bodyTop, size = bodySize, cornerRadius = rad, style = Stroke(1f))
 
@@ -1350,7 +1400,10 @@ private fun DrawScope.drawFigure(
         )
     }
 
-    if (dim) drawRect(Color(0xFF0e1426).copy(alpha = 0.35f), topLeft = Offset(px - 12f, headY - headR * 2.2f), size = Size(24f, 34f))
+    if (dim) drawRect(
+        Color(0xFF0e1426).copy(alpha = 0.35f),
+        topLeft = Offset(px - bodyW, headY - headR * 2.2f), size = Size(bodyW * 2f, figH * scale)
+    )
 }
 
 /** 用於標示同行人數的小圓牌（避免引入文字測量，直接畫數字線條太複雜 → 用點陣） */
@@ -1515,9 +1568,12 @@ private fun moodColor(mood: Double): Color = when {
     else -> Color(0xFFEF5350)
 }
 
+private val CHAIR_PAL: Triple<Color, Color, Color> =
+    Triple(Color(0xFF8a5a33), Color(0xFF6f4727), Color(0xFF55351d))
+
+/** 傢俱的配色（桌椅套組的椅子固定用 [CHAIR_PAL]，桌椅合併後不再有 "chair" 分類） */
 private fun paletteFor(category: String?): Triple<Color, Color, Color> = when (category) {
     "table" -> Triple(Color(0xFFa9743f), Color(0xFF8a5c31), Color(0xFF6b4626))
-    "chair" -> Triple(Color(0xFF8a5a33), Color(0xFF6f4727), Color(0xFF55351d))
     "kitchen", "equipment" -> Triple(Color(0xFF8b95a5), Color(0xFF6e7787), Color(0xFF555d6b))
     "restroom" -> Triple(Color(0xFFcfd6e0), Color(0xFFaeb6c4), Color(0xFF8f97a5))
     "decor" -> Triple(Color(0xFFc98a4b), Color(0xFFa56e39), Color(0xFF82552c))
@@ -1525,9 +1581,14 @@ private fun paletteFor(category: String?): Triple<Color, Color, Color> = when (c
     else -> Triple(Color(0xFF7d8797), Color(0xFF646d7c), Color(0xFF4d5563))
 }
 
+/**
+ * 傢俱的立體高度（邏輯像素）。
+ *
+ * 桌子與椅子都取自 [SeatArt] 的同一把世界尺度（桌子 0.75 m、椅面 0.45 m）；
+ * 其他傢俱維持原本的視覺高度。椅子不再是獨立品項，所以這裡沒有 "chair" 這一項。
+ */
 private fun heightFor(category: String?): Float = when (category) {
-    "table" -> 15f
-    "chair" -> 11f
+    "table" -> SeatArt.TABLE_H
     "kitchen", "equipment" -> 34f
     "restroom" -> 24f
     "decor" -> 20f

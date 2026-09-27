@@ -13,7 +13,7 @@ import com.dreamrestaurant.sim.P
 import com.dreamrestaurant.sim.PathEntity
 import com.dreamrestaurant.sim.Seat
 import com.dreamrestaurant.sim.TableState
-import com.dreamrestaurant.sim.autoPlaceChairs
+import com.dreamrestaurant.sim.refreshAllTableSetChairs
 import com.dreamrestaurant.sim.defaultLayout
 import com.dreamrestaurant.sim.findAutoPlace
 import com.dreamrestaurant.sim.rebuildTables
@@ -430,12 +430,12 @@ private val PREMIUM_STARTER = listOf(
     Triple("ac_unit", 0, 4), Triple("ceiling_lamp", 10, 0), Triple("stereo", 15, 0),
     Triple("cctv", 25, 4), Triple("infrared_sensor", 25, 5), Triple("fire_extinguisher", 0, 8),
     Triple("fire_system", 25, 8), Triple("security_host", 0, 9),
-    Triple("table_6b", 1, 6), Triple("table_4b", 5, 6), Triple("table_4b", 9, 6),
-    Triple("table_4b", 13, 6), Triple("table_4b", 17, 6), Triple("table_6b", 21, 6),
-    Triple("table_4b", 5, 9), Triple("table_4b", 9, 9), Triple("table_4b", 13, 9),
-    Triple("table_4b", 17, 9), Triple("table_4b", 21, 9), Triple("table_2b", 23, 9),
-    Triple("table_4b", 5, 13), Triple("table_4b", 9, 13), Triple("table_4b", 13, 13),
-    Triple("table_8b", 17, 13), Triple("table_2b", 23, 13),
+    Triple("table_set_6b", 1, 6), Triple("table_set_4b", 5, 6), Triple("table_set_4b", 9, 6),
+    Triple("table_set_4b", 13, 6), Triple("table_set_4b", 17, 6), Triple("table_set_6b", 21, 6),
+    Triple("table_set_4b", 5, 9), Triple("table_set_4b", 9, 9), Triple("table_set_4b", 13, 9),
+    Triple("table_set_4b", 17, 9), Triple("table_set_4b", 21, 9), Triple("table_set_2b", 23, 9),
+    Triple("table_set_4b", 5, 13), Triple("table_set_4b", 9, 13), Triple("table_set_4b", 13, 13),
+    Triple("table_set_8b", 17, 13), Triple("table_set_2b", 23, 13),
     Triple("counter_bar", 21, 15), Triple("restroom_toilet", 23, 1),
     Triple("restroom_sink", 24, 1), Triple("fountain_small", 23, 6),
     Triple("jukebox", 3, 15), Triple("neon_sign", 0, 12), Triple("painting_landscape", 0, 2),
@@ -480,10 +480,10 @@ fun createNewGame(seed: Long = Rng.newSeed()): GameState {
         )
     }
 
+    // 開局桌椅套組：椅子是桌子自己的資料（item.chairs），不再另外產生品項。
+    // 先同步旋轉後的腳印，否則配椅子時會用到錯誤的佔用範圍。
     syncFootprints(layout)
-    for (it in layout.items.filter { furnitureById(it.typeId)?.category == "table" }) {
-        it.chairUids = autoPlaceChairs(state, it) { s -> nextUid(s as GameState) }.toMutableList()
-    }
+    refreshAllTableSetChairs(layout)
 
     for (id in DECOR_PLAN) {
         val def = furnitureById(id)
@@ -609,8 +609,8 @@ val REBUILD_ITEMS = listOf(
     Triple("ac_unit", 0, 4), Triple("ceiling_lamp", 10, 0), Triple("stereo", 15, 0),
     Triple("cctv", 19, 4), Triple("infrared_sensor", 19, 5), Triple("fire_extinguisher", 0, 8),
     Triple("fire_system", 19, 8), Triple("security_host", 0, 9),
-    Triple("table_6b", 1, 5), Triple("table_6b", 4, 5), Triple("table_6b", 7, 5), Triple("table_6b", 10, 5),
-    Triple("table_6b", 1, 9), Triple("table_6b", 4, 9), Triple("table_6b", 7, 9), Triple("table_6b", 10, 9),
+    Triple("table_set_6b", 1, 5), Triple("table_set_6b", 4, 5), Triple("table_set_6b", 7, 5), Triple("table_set_6b", 10, 5),
+    Triple("table_set_6b", 1, 9), Triple("table_set_6b", 4, 9), Triple("table_set_6b", 7, 9), Triple("table_set_6b", 10, 9),
     Triple("counter_bar", 14, 10), Triple("restroom_toilet", 16, 1), Triple("restroom_sink", 17, 1),
     Triple("fountain_small", 13, 5), Triple("jukebox", 14, 7), Triple("neon_sign", 0, 6),
     Triple("painting_landscape", 0, 2), Triple("photo_wall", 19, 2), Triple("lantern_row", 13, 10)

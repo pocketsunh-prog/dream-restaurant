@@ -11,7 +11,7 @@ import com.dreamrestaurant.sim.Item
 import com.dreamrestaurant.sim.Layout
 import com.dreamrestaurant.sim.PlaceResult
 import com.dreamrestaurant.sim.absMinute
-import com.dreamrestaurant.sim.autoPlaceChairs
+import com.dreamrestaurant.sim.refreshTableSetChairs
 import com.dreamrestaurant.sim.beginDay
 import com.dreamrestaurant.sim.buyCost
 import com.dreamrestaurant.sim.canPlace
@@ -55,39 +55,18 @@ class MenuPatch(
 )
 
 /**
- * 一件傢俱的擁有物：自動配來的椅子。
- * 椅子上有三個欄位可以證明歸屬 —— chairFor（原本就有）、tableUid（繪圖層用的）、
- * autoChair 旗標；只要 owner uid 對得上就算，不靠座標猜。
- */
-fun ownedItemUids(state: GameState, ownerUid: String): List<String> {
-    val out = mutableListOf<String>()
-    for (it in state.layout.items) {
-        if (it.uid == ownerUid) continue
-        val owner = it.tableUid ?: it.chairFor
-        if (it.autoChair && owner == ownerUid) out.add(it.uid)
-    }
-    return out
-}
-
-/**
- * 刪掉一件傢俱（桌子連同自己的椅子一起走）。回傳實際刪掉的 uid 陣列。
- * 桌椅是一組：桌子被拆掉，它的椅子就不該留在場上當孤兒。
+ * 刪掉一件傢俱。回傳實際刪掉的 uid 陣列。
+ *
+ * 桌椅合併之後，椅子已經不是獨立品項（它們是母桌自己的 [Item.chairs] 資料），
+ * 所以「拆桌子帶走椅子」不需要任何額外處理：把這件傢俱移掉，座位自然一起消失。
  */
 fun removeItemsByIds(state: GameState, uids: List<String>): List<String> {
     val drop = linkedSetOf<String>()
     for (uid in uids) {
-        val item = findItem(state.layout, uid) ?: continue
+        if (findItem(state.layout, uid) == null) continue
         drop.add(uid)
-        for (cuid in item.chairUids ?: emptyList()) drop.add(cuid)
-        for (cuid in ownedItemUids(state, uid)) drop.add(cuid)
     }
     if (drop.isEmpty()) return emptyList()
-    for (it in state.layout.items) {
-        val cu = it.chairUids
-        if (cu != null && cu.any { it in drop }) {
-            it.chairUids = cu.filterNot { it in drop }.toMutableList()
-        }
-    }
     state.layout.items = state.layout.items.filter { it.uid !in drop }.toMutableList()
     state.sim.tables = state.sim.tables.filter { it.uid !in drop }.toMutableList()
     return drop.toList()
@@ -362,9 +341,9 @@ object Actions {
         state.layout.items.add(item)
         var chairMsg = ""
         if (def.category == "table") {
-            val chairUids = autoPlaceChairs(state, item) { s -> nextUid(s as GameState) }
-            item.chairUids = chairUids.toMutableList()
-            if (chairUids.isNotEmpty()) chairMsg = "（自動配 ${chairUids.size} 張椅子）"
+            // 桌椅套組：椅子是這件傢俱自己的資料，不是另外的品項
+            val n = refreshTableSetChairs(state.layout, item)
+            if (n > 0) chairMsg = "（附 $n 張椅子）"
         }
         return withLayoutChange(state) { ok("已購入 ${def.name}$chairMsg") }
     }
@@ -375,15 +354,10 @@ object Actions {
         val ny = round(y.toDouble()).toInt()
         val check = canPlace(state.layout, item.typeId, nx, ny, item.uid)
         if (!check.ok) return fail(check.error ?: "無法移動")
-        val dx = nx - item.x
-        val dy = ny - item.y
         item.x = nx
         item.y = ny
-        // 自動配來的椅子跟著搬
-        for (cuid in item.chairUids ?: emptyList()) {
-            val chair = findItem(state.layout, cuid)
-            if (chair != null) { chair.x += dx; chair.y += dy }
-        }
+        // 桌椅套組的椅子跟著桌子重算（它們是這件傢俱的一部分）
+        if (furnitureById(item.typeId)?.category == "table") refreshTableSetChairs(state.layout, item)
         return withLayoutChange(state) { ok() }
     }
 
@@ -438,12 +412,12 @@ object Actions {
     fun removeFurniture(state: GameState, uid: String): ActionResult {
         val item = findItem(state.layout, uid) ?: return fail("找不到這件傢俱")
         val def = furnitureById(item.typeId)
-        val chairs = ownedItemUids(state, item.uid)
+        val chairs = item.chairs?.size ?: 0
         val removed = removeItemsByIds(state, listOf(item.uid))
-        // 只退掉「玩家當初真的花錢買的那一件」；自動配來的椅子是附贈的，不重複退錢
+        // 桌椅套組是一個品項、一個價格：退款只算這一件（椅子是隨桌附的）
         val refund = round((def?.price ?: 0) * 0.5).toInt()
         state.cash += refund
-        val extra = if (chairs.isNotEmpty()) "（連同 ${chairs.size} 張椅子一起拆除）" else ""
+        val extra = if (chairs > 0) "（連同 $chairs 張椅子一起拆除）" else ""
         val name = def?.name ?: item.typeId
         val msg = "已拆除 $name$extra，退回 NT$ ${formatMoney(refund)}（共移除 ${removed.size} 件）"
         return withLayoutChange(state) { ok(msg) }
@@ -648,13 +622,7 @@ object Actions {
             val uid = "rb$placed"
             val item = Item(uid, def.id, x, y, def.w, def.h, 0, 100, false)
             state.layout.items.add(item)
-            if (def.category == "table") {
-                item.chairUids = autoPlaceChairs(state, item) { s ->
-                    val st = s as GameState
-                    st.uidSeq = if (st.uidSeq >= 1) st.uidSeq + 1 else 2
-                    "rb${st.uidSeq}"
-                }.toMutableList()
-            }
+            if (def.category == "table") refreshTableSetChairs(state.layout, item)
             placed += 1
         }
         state.cash -= cost

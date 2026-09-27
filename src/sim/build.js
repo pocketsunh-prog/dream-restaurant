@@ -27,14 +27,14 @@ const LAYOUT_VARIANTS = {
   kaohsiung_xinkujiang: { doorX: 18, kitchen: { x0: 1, y0: 1, x1: 9, y1: 4 }, restroom: 'NW', partitions: [[16, 5], [16, 6]] },
 
   // 新增的城市：附一張八人宴會長桌當作「大桌餐廳」的招牌（旅行團／家族客人最愛）
-  yilan_luodong: { doorX: 5, kitchen: { x0: 1, y0: 1, x1: 8, y1: 4 }, restroom: 'SE', partitions: [[20, 9], [20, 10]], items: [{ typeId: 'table_8b', x: 5, y: 6 }] },
-  chiayi_wenhua: { doorX: 11, kitchen: { x0: 1, y0: 1, x1: 10, y1: 4 }, restroom: 'SE', partitions: [[13, 13], [14, 13]], items: [{ typeId: 'table_8b', x: 5, y: 6 }] },
-  changhua_baguashan: { doorX: 15, kitchen: { x0: 1, y0: 1, x1: 12, y1: 3 }, restroom: 'NE', partitions: [[15, 8], [15, 9]], items: [{ typeId: 'table_8b', x: 5, y: 6 }] },
-  hualien_dongdamen: { doorX: 19, kitchen: { x0: 1, y0: 1, x1: 9, y1: 5 }, restroom: 'SE', partitions: [], items: [{ typeId: 'table_8b', x: 5, y: 6 }] },
-  tainan_anping: { doorX: 21, kitchen: { x0: 1, y0: 1, x1: 11, y1: 4 }, restroom: 'NW', partitions: [[6, 8]], items: [{ typeId: 'table_8b', x: 5, y: 6 }] },
-  hsinchu_science_park: { doorX: 13, kitchen: { x0: 1, y0: 1, x1: 11, y1: 4 }, restroom: 'SE', partitions: [[22, 6]], items: [{ typeId: 'table_8b', x: 5, y: 6 }] },
-  pingtung_kenting: { doorX: 8, kitchen: { x0: 1, y0: 1, x1: 10, y1: 5 }, restroom: 'NW', partitions: [[19, 12], [19, 13]], items: [{ typeId: 'table_8b', x: 5, y: 6 }] },
-  penghu_magong: { doorX: 15, kitchen: { x0: 1, y0: 1, x1: 12, y1: 4 }, restroom: 'NE', partitions: [], items: [{ typeId: 'table_8b', x: 5, y: 6 }] }
+  yilan_luodong: { doorX: 5, kitchen: { x0: 1, y0: 1, x1: 8, y1: 4 }, restroom: 'SE', partitions: [[20, 9], [20, 10]], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] },
+  chiayi_wenhua: { doorX: 11, kitchen: { x0: 1, y0: 1, x1: 10, y1: 4 }, restroom: 'SE', partitions: [[13, 13], [14, 13]], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] },
+  changhua_baguashan: { doorX: 15, kitchen: { x0: 1, y0: 1, x1: 12, y1: 3 }, restroom: 'NE', partitions: [[15, 8], [15, 9]], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] },
+  hualien_dongdamen: { doorX: 19, kitchen: { x0: 1, y0: 1, x1: 9, y1: 5 }, restroom: 'SE', partitions: [], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] },
+  tainan_anping: { doorX: 21, kitchen: { x0: 1, y0: 1, x1: 11, y1: 4 }, restroom: 'NW', partitions: [[6, 8]], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] },
+  hsinchu_science_park: { doorX: 13, kitchen: { x0: 1, y0: 1, x1: 11, y1: 4 }, restroom: 'SE', partitions: [[22, 6]], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] },
+  pingtung_kenting: { doorX: 8, kitchen: { x0: 1, y0: 1, x1: 10, y1: 5 }, restroom: 'NW', partitions: [[19, 12], [19, 13]], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] },
+  penghu_magong: { doorX: 15, kitchen: { x0: 1, y0: 1, x1: 12, y1: 4 }, restroom: 'NE', partitions: [], items: [{ typeId: 'table_set_8b', x: 5, y: 6 }] }
 };
 
 const DEFAULT_VARIANT = LAYOUT_VARIANTS.zhongli_xinming;
@@ -129,25 +129,21 @@ export function defaultLayout(locationId, opts = {}) {
   // 大門（南牆）
   put(layout.door.x, layout.door.y, 'door');
 
-  // 地點專屬的開場傢俱（可選）。依序嘗試：放不下就跳過，並自動配椅子。
+  // 地點專屬的開場傢俱（可選）。依序嘗試：放不下就跳過；桌椅套組會自己帶椅子。
   if (Array.isArray(v.items) && v.items.length) {
-    const genUid = typeof opts.nextUid === 'function'
-      ? opts.nextUid
-      : ((s) => 'lx' + (s.uidSeq = (s.uidSeq || 1) + 1));
-    const helper = { layout, uidSeq: 0 };
     for (const spot of v.items) {
       const def = furnitureById(spot && spot.typeId);
       if (!def) continue;
       const x = Math.round(spot.x); const y = Math.round(spot.y);
       if (!canPlace(layout, def.id, x, y).ok) continue;
       const item = {
-        uid: 'l' + (helper.uidSeq += 1) + '_' + locationId,
+        uid: 'set' + (layout.items.length + 1) + '_' + locationId,
         typeId: def.id, x, y,
         w: def.w || 1, h: def.h || 1,
         rot: spot.rot || 0, durability: 100, broken: false
       };
       layout.items.push(item);
-      if (def.category === 'table') item.chairUids = autoPlaceChairs(helper, item, genUid);
+      if (def.category === 'table') refreshTableSetChairs(layout, item);
     }
   }
 
@@ -356,7 +352,9 @@ const SIDE_DIRS = [
 
 /**
  * 由 layout.items 推導桌子與座位。
- * 座位＝桌子四周可通行的地板格；每張相鄰的椅子可額外增加座位（上限 +2）。
+ *
+ * 座位＝桌椅套組自己帶的椅子（`item.chairs`）＋周圍可通行的地板備位。
+ * 舊存檔若還留著獨立椅子，migrate() 已經折進 `item.chairs`（見 core/state.js）。
  */
 export function computeTables(layout) {
   const tables = [];
@@ -369,21 +367,17 @@ export function computeTables(layout) {
     const h = item.h || def.h || 1;
     const seats = [];
 
-    // 自動配來的椅子就是座位（每張椅子對應一個座位）
-    const chairDefs = (item.chairUids || []).map((uid) => layout.items.find((c) => c.uid === uid)).filter(Boolean);
-    for (const chair of chairDefs) {
+    // 套組自帶的椅子就是座位（每張椅子對應一個座位）
+    for (const chair of item.chairs || []) {
       const key = chair.x + ',' + chair.y;
       if (claimed.has(key)) continue;
       if (!isWalkableTileSimple(layout, chair.x, chair.y)) continue;
-      // 面向桌子中心
-      const cx = item.x + w / 2, cy = item.y + h / 2;
-      const dx = chair.x - cx, dy = chair.y - cy;
-      const facing = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'E' : 'W') : (dy > 0 ? 'S' : 'N');
+      const facing = chair.facing || facingOfChair(item, w, h, chair.x, chair.y);
       claimed.add(key);
       seats.push({ x: chair.x, y: chair.y, facing, chair: true, key });
     }
 
-    // 空位補齊：周圍可通行的地板格（桌子沒配滿椅子時的備位）
+    // 空位補齊：周圍可通行的地板格（椅子被牆或走道擋掉時的備位）
     if (seats.length < (def.seats || 2)) {
       const SIDE = [[0, -1, 'S'], [0, 1, 'N'], [-1, 0, 'E'], [1, 0, 'W']];
       for (const [ddx, ddy, f] of SIDE) {
@@ -426,6 +420,13 @@ export function computeTables(layout) {
     });
   }
   return tables;
+}
+
+/** 椅子面向桌子中心的方向（備用：item.chairs 沒寫 facing 時） */
+function facingOfChair(item, w, h, cx, cy) {
+  const dx = cx - (item.x + w / 2);
+  const dy = cy - (item.y + h / 2);
+  return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'E' : 'W') : (dy > 0 ? 'S' : 'N');
 }
 
 /** 檢查一格是否為可通行的地板（模組層級，供 canPlace 等使用） */
@@ -489,66 +490,135 @@ export function findItem(layout, uid) {
   return layout.items.find((i) => i.uid === uid) || null;
 }
 
-/** 旋轉值 → 面向（與 render/sprites.js 的 rotToDir 一致） */
-const ROT_OF_DIR = { S: 0, E: 1, N: 2, W: 3 };
+/* ------------------------------------------------------------ 桌椅套組 */
 
 /**
- * 椅子自動轉向：面向相鄰的桌子（椅背朝外才自然）。
- * 玩家手動旋轉過的椅子（rotManual）不覆蓋。
- * 繪圖層請優先讀 `item.rotAuto ?? item.rot`。
+ * 旋轉值 → 面向（與 render/sprites.js 的 rotToDir 一致）。
+ * 桌椅套組的椅子不再有獨立品項，所以不需要 orientChairs：椅子在
+ * refreshTableSetChairs 產生時就由 `facing` 決定了朝向（椅子面向母桌）。
  */
-export function orientChairs(layout) {
-  const tableAt = (x, y) => layout.items.some((it) => {
-    const d = furnitureById(it.typeId);
-    if (d?.category !== 'table') return false;
-    const w = it.w || d.w || 1;
-    const h = it.h || d.h || 1;
-    return x >= it.x && x < it.x + w && y >= it.y && y < it.y + h;
-  });
-  const NEIGHBOURS = [
-    { dx: 0, dy: -1, dir: 'N' },
-    { dx: 0, dy: 1, dir: 'S' },
-    { dx: -1, dy: 0, dir: 'W' },
-    { dx: 1, dy: 0, dir: 'E' }
+export const ROT_OF_DIR = { S: 0, E: 1, N: 2, W: 3 };
+
+export const DIR_OF_FACING = { S: 0, E: 1, N: 2, W: 3 };
+
+/** 椅子站在桌子邊外側多少格（桌椅套組的座位環） */
+const CHAIR_SLOT_OFF = 0.45;
+
+/**
+ * 桌椅套組的椅子要坐哪幾格（桌子四周的「座位環」）。
+ *
+ * 兩組候選，順序固定「北 → 南 → 西 → 東」：
+ *  * **腳印外一圈（四角）**：舊版 autoPlaceChairs 的擺法。既有平面圖裡同一列
+ *    的桌子間隔 4 格，只有四個角不會打架，保留它讓舊存檔／既有平面圖的座位不動。
+ *  * **沿邊平均分佈**：站在某條邊外側 [CHAIR_SLOT_OFF] 格，沿邊 (邊長+1) 等分。
+ *    2×2 的桌子只有四角的話最多 4 張，6／8 人桌要靠這一組才坐得滿。
+ *
+ * 兩個候選都要求「那一格是可坐的地板、沒被別的傢俱佔用、也不在 `claimed` 裡」
+ * （`claimed` 是別張桌子已經配走的椅子格），而且一定落在自己的腳印外面，
+ * 這樣桌椅套組的佔地（桌子 ∪ 椅子）才不會和別人重疊。
+ */
+export function tableChairSlots(layout, item, claimed = new Set()) {
+  const def = furnitureById(item.typeId);
+  if (!def || def.category !== 'table') return [];
+  const w = Math.max(1, item.w || def.w || 1);
+  const h = Math.max(1, item.h || def.h || 1);
+  const out = [];
+  const seen = new Set();
+  const SIDE_DIRS = [
+    { dx: 0, dy: -1, facing: 'S' },
+    { dx: 0, dy: 1, facing: 'N' },
+    { dx: -1, dy: 0, facing: 'E' },
+    { dx: 1, dy: 0, facing: 'W' }
   ];
-  for (const item of layout.items) {
-    const def = furnitureById(item.typeId);
-    if (def?.category !== 'chair' || item.rotManual) { delete item.rotAuto; continue; }
-    const hit = NEIGHBOURS.find((n) => tableAt(item.x + n.dx, item.y + n.dy));
-    if (hit) item.rotAuto = ROT_OF_DIR[hit.dir];
-    else delete item.rotAuto;
+  const inBounds = (x, y) => x >= 0 && y >= 0 && x < layout.gridW && y < layout.gridH;
+  const isFloorFree = (x, y) => {
+    if (!inBounds(x, y)) return false;
+    if (layout.tiles[y * layout.gridW + x] !== 'floor') return false;
+    for (const it of layout.items) {
+      if (it.uid === item.uid) continue;
+      const d = furnitureById(it.typeId);
+      const iw = Math.max(1, Math.round(it.w || d?.w || 1));
+      const ih = Math.max(1, Math.round(it.h || d?.h || 1));
+      if (x >= it.x && x < it.x + iw && y >= it.y && y < it.y + ih) return false;
+    }
+    return true;
+  };
+  const tryAdd = (gx, gy, facing) => {
+    const insideSelf = gx >= item.x && gx < item.x + w && gy >= item.y && gy < item.y + h;
+    if (insideSelf) return;
+    const key = gx + ',' + gy;
+    if (claimed.has(key)) return;
+    if (seen.has(key)) return;
+    seen.add(key);
+    if (!isFloorFree(gx, gy)) return;
+    out.push({ x: gx, y: gy, facing });
+  };
+
+  // 主順序：腳印外一圈（四角）
+  for (const side of SIDE_DIRS) {
+    for (let i = 0; i < w; i++) {
+      for (let j = 0; j < h; j++) tryAdd(item.x + i + side.dx, item.y + j + side.dy, side.facing);
+    }
   }
-}
-
-/** 自動配來的椅子是否屬於某張桌子（相容 chairFor / tableUid / autoChair 三種寫法） */
-export function chairOwnerUid(item) {
-  if (!item || typeof item !== 'object') return null;
-  if (typeof item.tableUid === 'string' && item.tableUid) return item.tableUid;
-  if (typeof item.chairFor === 'string' && item.chairFor) return item.chairFor;
-  return null;
-}
-
-/** 這件傢俱是不是「自動配來的椅子」 */
-export function isAutoChair(item) {
-  if (!item) return false;
-  if (item.autoChair) return true;
-  return item.typeId === 'autochair' || item.typeId === 'autoChair';
+  // 補位：沿四條邊平均分佈
+  for (let limit = 1; limit <= Math.max(w, h); limit++) {
+    for (const side of SIDE_DIRS) {
+      const along = side.dx !== 0 ? h : w;
+      if (limit > along + 1) continue;
+      const t = limit / (along + 1);
+      const offset = side.dx !== 0
+        ? (side.dx < 0 ? item.x - CHAIR_SLOT_OFF : item.x + w - 1 + CHAIR_SLOT_OFF)
+        : (side.dy < 0 ? item.y - CHAIR_SLOT_OFF : item.y + h - 1 + CHAIR_SLOT_OFF);
+      const cx = side.dx !== 0 ? offset : item.x - 0.5 + (w - 1) * t;
+      const cy = side.dx !== 0 ? item.y - 0.5 + (h - 1) * t : offset;
+      tryAdd(Math.round(cx), Math.round(cy), side.facing);
+    }
+  }
+  return out;
 }
 
 /**
- * 清除孤兒椅：owner 桌子已經不在 layout 裡的椅子（例如舊存檔、或外部工具直接改 items）。
- * 每張椅子一定連著一張桌子，所以「桌子被刪 → 椅子留著」的狀態不該存在；
- * 這裡是自我修復，正常流程（REMOVE_FURNITURE）本來就會一起刪掉。
- * @returns {number} 清掉的椅子數
+ * 依桌子目前的位置／腳印重算套組自己的椅子，寫進 `item.chairs`。回傳椅子數量。
+ *
+ * 上限是 `def.chairs`；候選位不足時（牆邊、隔壁桌壓在同一格）會少幾張，
+ * 此時 computeTables 會用周圍地板格補備位座位。
  */
-export function clearOrphanChairs(layout) {
+export function refreshTableSetChairs(layout, item) {
+  const def = furnitureById(item.typeId);
+  if (!def || def.category !== 'table') {
+    delete item.chairs;
+    return 0;
+  }
+  // 別的桌椅套組已經佔走的格子（自己的舊椅子不算，會被重算覆蓋）
+  const claimed = new Set();
+  for (const other of layout.items) {
+    if (other.uid === item.uid) continue;
+    for (const c of other.chairs || []) claimed.add(c.x + ',' + c.y);
+  }
+  const wanted = Math.min(def.seats || 0, def.chairs || def.seats || 0);
+  item.chairs = tableChairSlots(layout, item, claimed).slice(0, wanted);
+  return item.chairs.length;
+}
+
+/** 所有桌椅套組都重算一次自己的椅子（搬動／旋轉後、載入舊存檔後呼叫） */
+export function refreshAllTableSetChairs(layout) {
   if (!layout || !Array.isArray(layout.items)) return 0;
-  const uids = new Set(layout.items.map((i) => i && i.uid));
-  const orphans = layout.items.filter((i) => isAutoChair(i) && chairOwnerUid(i) && !uids.has(chairOwnerUid(i)));
-  if (!orphans.length) return 0;
-  const drop = new Set(orphans.map((i) => i.uid));
-  layout.items = layout.items.filter((i) => !drop.has(i.uid));
-  return drop.size;
+  const tables = layout.items.filter((it) => furnitureById(it.typeId)?.category === 'table');
+  // 先清空：排椅子時才不會撿到上一次自己排的位置（例如桌子剛搬走）
+  for (const t of tables) delete t.chairs;
+  // 依序配位，配走的位置就不會再給下一張桌子 —— 先拿到的人優先。
+  // 平面圖同一列的桌子間隔 4 格、上下排只隔 2 格，四角的座位必須先被自己的桌子認領。
+  const claimed = new Set();
+  let n = 0;
+  for (const t of tables) {
+    const def = furnitureById(t.typeId);
+    if (!def) continue;
+    const wanted = Math.min(def.seats || 0, def.chairs || def.seats || 0);
+    t.chairs = tableChairSlots(layout, t, claimed).slice(0, wanted);
+    for (const c of t.chairs) claimed.add(c.x + ',' + c.y);
+    n += t.chairs.length;
+  }
+  return n;
 }
 
 /** 把 item.w/item.h 同步成「旋轉後的實際腳印」（只修剛好顛倒的那種，不動手工指定的尺寸） */
@@ -570,12 +640,11 @@ export function syncFootprints(layout) {
 /** 重建 state.sim.tables（保留既有桌子的執行期狀態） */
 export function rebuildTables(state) {
   const layout = state.layout;
-  // 先把孤兒椅清掉，再算座位：不然孤兒椅會憑空算進座位數／繪圖層也會畫出沒有桌子的椅子
-  clearOrphanChairs(layout);
   // 舊資料／外部工具可能留下「轉了但 w/h 沒跟著換」的傢俱，先修正再算佔用
   syncFootprints(layout);
+  // 桌椅套組的椅子依桌子目前的位置重算（舊存檔可能還沒有 chairs 欄位）
+  refreshAllTableSetChairs(layout);
   recomputeReachability(layout);
-  orientChairs(layout);
   const next = computeTables(layout);
   const prev = new Map((state.sim?.tables || []).map((t) => [t.uid, t]));
   for (const t of next) {
@@ -596,80 +665,6 @@ export function rebuildTables(state) {
   return next;
 }
 
-
-/** 桌子周圍可通行的地板格（用來自動配椅子） */
-export function tableNeighborSpots(layout, item) {
-  const def = furnitureById(item.typeId);
-  const w = item.w || def?.w || 1;
-  const h = item.h || def?.h || 1;
-  const spots = [];
-  const SIDE_DIRS = [
-    { dx: 0, dy: -1, facing: 'S' },
-    { dx: 0, dy: 1, facing: 'N' },
-    { dx: -1, dy: 0, facing: 'E' },
-    { dx: 1, dy: 0, facing: 'W' }
-  ];
-  const inBounds = (x, y) => x >= 0 && y >= 0 && x < layout.gridW && y < layout.gridH;
-  const isFloor = (x, y) => {
-    if (!inBounds(x, y)) return false;
-    const t = layout.tiles[y * layout.gridW + x];
-    if (t !== 'floor') return false;
-    for (const it of layout.items) {
-      if (it.uid === item.uid) continue;
-      const d = furnitureById(it.typeId);
-      const iw = it.w || d?.w || 1;
-      const ih = it.h || d?.h || 1;
-      if (x >= it.x && x < it.x + iw && y >= it.y && y < it.y + ih) return false;
-    }
-    return true;
-  };
-  const seen = new Set();
-  for (const side of SIDE_DIRS) {
-    for (let i = 0; i < w; i++) {
-      for (let j = 0; j < h; j++) {
-        const tx = item.x + i + side.dx;
-        const ty = item.y + j + side.dy;
-        const key = tx + ',' + ty;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        if (isFloor(tx, ty)) spots.push({ x: tx, y: ty, facing: side.facing });
-      }
-    }
-  }
-  return spots;
-}
-
-/** 為一張桌子自動產生椅子（回傳新建的椅子 uid 陣列）
- *  每張椅子都會記下三個欄位（刪除桌子時靠它們一次帶走整套桌椅）：
- *    chairFor  : 桌子的 uid（既有欄位，跟著桌子搬家）
- *    tableUid  : 同一個 owner uid（繪圖層會用 `item.tableUid || item.chairFor` 把椅子往外推）
- *    autoChair : true 代表是自動配來的椅子（玩家自己買的椅子沒有這個旗標）
- *  刪除桌子時以 `/^auto[cC]hair$/` 比對 owner，所以三種寫法都能清掉。 */
-export function autoPlaceChairs(state, tableItem, nextUid) {
-  const def = furnitureById(tableItem.typeId);
-  const maxSeats = def?.seats || 2;
-  const spots = tableNeighborSpots(state.layout, tableItem);
-  const count = Math.min(maxSeats, spots.length);
-  // 注意：這裡必須用 furnitureByCategory（build.js 沒有 import FURNITURE 本體，
-  // 先前用 typeof FURNITURE 判斷會靜默取不到椅子 → 開局完全沒有椅子）
-  const chairDef = furnitureByCategory('chair')[0] || null;
-  if (!chairDef || count <= 0) return [];
-  const chairId = tableItem.chairTypeId || chairDef.id;
-  const uids = [];
-  for (let i = 0; i < count; i++) {
-    const spot = spots[i];
-    const uid = nextUid(state);
-    state.layout.items.push({
-      uid, typeId: chairId,
-      x: spot.x, y: spot.y,
-      w: 1, h: 1, rot: 0,
-      durability: 100, broken: false,
-      autoChair: true, chairFor: tableItem.uid, tableUid: tableItem.uid
-    });
-    uids.push(uid);
-  }
-  return uids;
-}
 
 /** 取得或建立餐廳內可站立的最近格（給員工／顧客用） */
 export function nearestWalkable(layout, x, y, maxRadius = 6) {

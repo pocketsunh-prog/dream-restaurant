@@ -143,6 +143,7 @@ function write(name, pkg, header, body) {
       h = ${int(f.h)},
       price = ${int(f.price)},
       seats = ${int(f.seats)},
+      chairs = ${int(f.chairs || 0)},
       seatFacing = ${strList(f.seatFacing)},
       decorScore = ${int(f.decorScore)},
       style = ${str(f.style)},

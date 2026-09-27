@@ -17,7 +17,7 @@ class DebugDayTest {
             .filter { d -> state.menu.none { it.dishId == d.id } }.take(4)
         for (d in extra) reduce(state, GameAction.MenuAdd(d.id))
         for ((x, y) in listOf(3 to 10, 20 to 10)) {
-            reduce(state, GameAction.PlaceFurniture("table_2a", x, y))
+            reduce(state, GameAction.PlaceFurniture("table_set_2a", x, y))
         }
         for (cand in state.candidates.take(3)) {
             val r = reduce(state, GameAction.Hire(cand.candidateId))

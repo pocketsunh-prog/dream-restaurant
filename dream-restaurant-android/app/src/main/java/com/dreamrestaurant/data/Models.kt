@@ -57,6 +57,12 @@ data class LocationDef(
     val desc: String
 )
 
+/**
+ * 傢俱／設備資料。
+ *
+ * [chairs] 只有桌椅套組（`table_set_*`）會大於 0：它是「這個套組附幾張椅子」，
+ * 和 [seats] 一組（舊版椅子是獨立的 `chair_*` 品項，見 src/data/furniture.js 的說明）。
+ */
 data class FurnitureDef(
     val id: String,
     val name: String,
@@ -65,6 +71,7 @@ data class FurnitureDef(
     val h: Int,
     val price: Int,
     val seats: Int,
+    val chairs: Int = 0,
     val seatFacing: List<String>,
     val decorScore: Int,
     val style: String,

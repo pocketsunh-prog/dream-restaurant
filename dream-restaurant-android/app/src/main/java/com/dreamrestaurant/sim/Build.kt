@@ -17,6 +17,24 @@ class P(var x: Double, var y: Double) {
 
 class Sidewalk(var y: Double, var x0: Int, var x1: Int)
 
+/**
+ * 桌椅套組自己的一張椅子。
+ *
+ * 椅子**不是**獨立的 layout item（見 src/data/furniture.js 的說明）：它是
+ * 桌椅套組這件傢俱的資料，所以沒有 uid、也不佔用額外的品項。
+ * [facing] 是椅子面向哪一邊（＝桌子在那一側），和 `Seat.facing` 同義。
+ */
+class Chair(var x: Int, var y: Int, var facing: String) {
+    fun copy(): Chair = Chair(x, y, facing)
+}
+
+/**
+ * 傢俱（含桌椅套組）。
+ *
+ * 桌椅套組（`table_set_*`）的椅子放在 [chairs]，由 `refreshTableSetChairs` 依桌子
+ * 目前的位置與腳印重算；[chairUids] / [chairFor] / [tableUid] / [autoChair] /
+ * [chairTypeId] 只為了**讀舊存檔**而保留（舊版椅子是獨立品項），新存檔不寫。
+ */
 class Item(
     var uid: String,
     var typeId: String,
@@ -27,6 +45,8 @@ class Item(
     var rot: Int = 0,
     var durability: Int = 100,
     var broken: Boolean = false,
+    var chairs: MutableList<Chair>? = null,
+    /** 舊存檔欄位：這件傢俱是「椅子的話」屬於哪張桌子 */
     var chairUids: MutableList<String>? = null,
     var chairFor: String? = null,
     var tableUid: String? = null,
@@ -109,14 +129,14 @@ private val LAYOUT_VARIANTS = mapOf(
     "taichung_zhonghua" to Variant(17, 1, 1, 11, 3, "NE", listOf(14 to 10, 14 to 11)),
     "tainan_dongdi" to Variant(10, 1, 1, 8, 5, "SE", emptyList()),
     "kaohsiung_xinkujiang" to Variant(18, 1, 1, 9, 4, "NW", listOf(16 to 5, 16 to 6)),
-    "yilan_luodong" to Variant(5, 1, 1, 8, 4, "SE", listOf(20 to 9, 20 to 10), listOf(Spot("table_8b", 5, 6))),
-    "chiayi_wenhua" to Variant(11, 1, 1, 10, 4, "SE", listOf(13 to 13, 14 to 13), listOf(Spot("table_8b", 5, 6))),
-    "changhua_baguashan" to Variant(15, 1, 1, 12, 3, "NE", listOf(15 to 8, 15 to 9), listOf(Spot("table_8b", 5, 6))),
-    "hualien_dongdamen" to Variant(19, 1, 1, 9, 5, "SE", emptyList(), listOf(Spot("table_8b", 5, 6))),
-    "tainan_anping" to Variant(21, 1, 1, 11, 4, "NW", listOf(6 to 8), listOf(Spot("table_8b", 5, 6))),
-    "hsinchu_science_park" to Variant(13, 1, 1, 11, 4, "SE", listOf(22 to 6), listOf(Spot("table_8b", 5, 6))),
-    "pingtung_kenting" to Variant(8, 1, 1, 10, 5, "NW", listOf(19 to 12, 19 to 13), listOf(Spot("table_8b", 5, 6))),
-    "penghu_magong" to Variant(15, 1, 1, 12, 4, "NE", emptyList(), listOf(Spot("table_8b", 5, 6)))
+    "yilan_luodong" to Variant(5, 1, 1, 8, 4, "SE", listOf(20 to 9, 20 to 10), listOf(Spot("table_set_8b", 5, 6))),
+    "chiayi_wenhua" to Variant(11, 1, 1, 10, 4, "SE", listOf(13 to 13, 14 to 13), listOf(Spot("table_set_8b", 5, 6))),
+    "changhua_baguashan" to Variant(15, 1, 1, 12, 3, "NE", listOf(15 to 8, 15 to 9), listOf(Spot("table_set_8b", 5, 6))),
+    "hualien_dongdamen" to Variant(19, 1, 1, 9, 5, "SE", emptyList(), listOf(Spot("table_set_8b", 5, 6))),
+    "tainan_anping" to Variant(21, 1, 1, 11, 4, "NW", listOf(6 to 8), listOf(Spot("table_set_8b", 5, 6))),
+    "hsinchu_science_park" to Variant(13, 1, 1, 11, 4, "SE", listOf(22 to 6), listOf(Spot("table_set_8b", 5, 6))),
+    "pingtung_kenting" to Variant(8, 1, 1, 10, 5, "NW", listOf(19 to 12, 19 to 13), listOf(Spot("table_set_8b", 5, 6))),
+    "penghu_magong" to Variant(15, 1, 1, 12, 4, "NE", emptyList(), listOf(Spot("table_set_8b", 5, 6)))
 )
 
 private val DEFAULT_VARIANT = LAYOUT_VARIANTS.getValue("zhongli_xinming")
@@ -198,8 +218,6 @@ fun defaultLayout(locationId: String, nextUid: ((Any?) -> String)? = null): Layo
     put(layout.door.x.toInt(), layout.door.y.toInt(), "door")
 
     if (v.items.isNotEmpty()) {
-        val helper = Layout()
-        helper.gridW = gridW; helper.gridH = gridH; helper.tiles = tiles; helper.items = layout.items
         var seq = 0
         for (spot in v.items) {
             val def = furnitureById(spot.typeId) ?: continue
@@ -209,10 +227,8 @@ fun defaultLayout(locationId: String, nextUid: ((Any?) -> String)? = null): Layo
             seq += 1
             val item = Item("l${seq}_$locationId", def.id, sx, sy, def.w, def.h, spot.rot, 100, false)
             layout.items.add(item)
-            if (def.category == "table") {
-                val gen = nextUid ?: { _: Any? -> "lx${seq}" }
-                item.chairUids = autoPlaceChairs(helper, item, gen).toMutableList()
-            }
+            // 桌椅套組自己帶椅子（椅子不再是獨立品項）
+            if (def.category == "table") refreshTableSetChairs(layout, item)
         }
     }
 
@@ -407,23 +423,13 @@ fun computeTables(layout: Layout): MutableList<TableState> {
         val h = item.h
         val seats = mutableListOf<Seat>()
 
-        val chairUids = item.chairUids ?: emptyList()
-        for (uid in chairUids) {
-            val chair = layout.items.firstOrNull { it.uid == uid } ?: continue
+        // 桌椅套組自己帶的椅子就是座位（每張椅子對應一個座位）
+        for (chair in item.chairs ?: emptyList()) {
             val key = "${chair.x},${chair.y}"
             if (key in claimed) continue
             if (!isWalkableTileSimple(layout, chair.x, chair.y)) continue
-            val cx = item.x + w / 2.0
-            val cy = item.y + h / 2.0
-            val dx = chair.x - cx
-            val dy = chair.y - cy
-            val facing = if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
-                if (dx > 0) "E" else "W"
-            } else {
-                if (dy > 0) "S" else "N"
-            }
             claimed.add(key)
-            seats.add(Seat(chair.x, chair.y, facing, true))
+            seats.add(Seat(chair.x, chair.y, chair.facing, true))
         }
 
         if (seats.size < def.seats) {
@@ -516,40 +522,122 @@ private fun tableAt(layout: Layout, x: Int, y: Int): Boolean = layout.items.any 
     x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h
 }
 
-fun orientChairs(layout: Layout) {
-    val neighbours = listOf(0 to -1 to "N", 0 to 1 to "S", -1 to 0 to "W", 1 to 0 to "E")
-    for (item in layout.items) {
-        val def = furnitureById(item.typeId)
-        if (def?.category != "chair" || item.rotManual) { item.rotAuto = null; continue }
-        val hit = neighbours.firstOrNull { tableAt(layout, item.x + it.first.first, item.y + it.first.second) }
-        item.rotAuto = if (hit != null) dirToRot(hit.second) else null
+/* ------------------------------------------------------------ 桌椅套組 */
+
+/**
+ * 桌椅套組的椅子要坐哪幾格（桌子四周的「座位環」）。
+ *
+ * 椅子的來源有兩組候選，取用順序固定「北 → 南 → 西 → 東」：
+ *
+ *  * **沿邊平均分佈**（主要）：椅子站在某條邊的外側一丁點（[CHAIR_SLOT_OFF] 格），
+ *    同一條邊上依 (邊長 + 1) 等分取位置。這是新版的擺法 —— 椅子排在桌邊、
+ *    一眼就看得出來是「同桌的一組椅子」。
+ *  * **外圈一格**（備用）：舊版 `autoPlaceChairs` 的擺法（腳印往某一格外面找一格，
+ *    落在四角）。牆邊、隔壁桌壓在同一格時才用到，順序也和舊版一致，
+ *    這樣舊存檔／既有平面圖的座位不會搬家。
+ *
+ * 兩個候選都要求「那一格是可坐的地板、且沒有被別的傢俱佔用」；
+ * 結果一定在桌子腳印**外面**，彼此也不重疊（見 LayoutProbeTest 的重疊檢定）。
+ */
+private const val CHAIR_SLOT_OFF = 0.45f
+
+fun tableChairSlots(layout: Layout, item: Item, claimed: MutableSet<String> = mutableSetOf()): MutableList<Seat> {
+    val def = furnitureById(item.typeId) ?: return mutableListOf()
+    if (def.category != "table") return mutableListOf()
+    val w = max(1, item.w)
+    val h = max(1, item.h)
+    val out = mutableListOf<Seat>()
+    val seen = mutableSetOf<String>()
+    val sides = listOf(
+        Triple(0, -1, "S"), Triple(0, 1, "N"), Triple(-1, 0, "E"), Triple(1, 0, "W")
+    )
+
+    fun tryAdd(gx: Int, gy: Int, facing: String) {
+        // 椅子一定在自己的腳印外面（桌椅套組的佔地＝桌子 ∪ 椅子，兩者不能重疊）
+        val insideSelf = gx >= item.x && gx < item.x + w && gy >= item.y && gy < item.y + h
+        if (insideSelf) return
+        val key = "$gx,$gy"
+        if (key in claimed) return          // 已經被別張桌子的椅子佔走了
+        if (!seen.add(key)) return
+        if (!isFloorFree(layout, gx, gy, item.uid)) return
+        out.add(Seat(gx, gy, facing, true))
     }
+
+    // 主順序：舊版「腳印外一圈」（四角）。
+    // 這組位置在既有平面圖裡是對的（同一列的桌子間隔 4 格，只有四個角不會打架），
+    // 保留它讓舊存檔／既有平面圖的座位完全不動。
+    for ((ddx, ddy, facing) in sides) {
+        for (i in 0 until w) {
+            for (j in 0 until h) {
+                tryAdd(item.x + i + ddx, item.y + j + ddy, facing)
+            }
+        }
+    }
+
+    // 補位：沿桌子四條邊平均分佈（每條邊 (邊長+1) 等分），站在邊的外側一丁點。
+    // 舊版的四角 2×2 的桌子最多只能湊到 4 張，6／8 人桌需要這一組才坐得滿。
+    for (limit in 1..max(w, h)) {
+        for ((ddx, ddy, facing) in sides) {
+            val along = if (ddx != 0) h else w
+            if (limit > along + 1) continue
+            val t = limit.toFloat() / (along + 1)
+            val offset = if (ddx != 0) {
+                if (ddx < 0) item.x.toFloat() - CHAIR_SLOT_OFF else item.x + w - 1 + CHAIR_SLOT_OFF
+            } else {
+                if (ddy < 0) item.y.toFloat() - CHAIR_SLOT_OFF else item.y + h - 1 + CHAIR_SLOT_OFF
+            }
+            val cx = if (ddx != 0) offset else item.x - 0.5f + (w - 1) * t
+            val cy = if (ddx != 0) item.y - 0.5f + (h - 1) * t else offset
+            tryAdd(Math.round(cx).toInt(), Math.round(cy).toInt(), facing)
+        }
+    }
+    return out
 }
 
-private fun dirToRot(dir: String): Int = when (dir) {
-    "S" -> 0; "E" -> 1; "N" -> 2; else -> 3
+/**
+ * 依桌子目前的位置／腳印重算這組桌椅自己的椅子，寫進 [Item.chairs]。
+ *
+ * 時機：開局、買入、搬移、旋轉、讀檔。回傳椅子數量。
+ * 上限是 `def.chairs`；候選位不足時（牆邊、隔壁桌腳印壓在同一格）會少幾張，
+ * 此時 `computeTables` 會拿周圍地板格補備位座位。
+ */
+fun refreshTableSetChairs(layout: Layout, item: Item): Int {
+    val def = furnitureById(item.typeId)
+    if (def == null || def.category != "table") {
+        item.chairs = null
+        return 0
+    }
+    // 別的桌椅套組已經佔用的格子（自己的椅子也要算進去，才不會自我重疊）
+    val claimed = mutableSetOf<String>()
+    for (other in layout.items) {
+        if (other.uid == item.uid) continue
+        for (c in other.chairs ?: emptyList()) claimed.add("${c.x},${c.y}")
+    }
+    val wanted = min(def.chairs, def.seats)
+    val slots = tableChairSlots(layout, item, claimed).take(wanted)
+    item.chairs = slots.map { Chair(it.x, it.y, it.facing) }.toMutableList()
+    return item.chairs!!.size
 }
 
-fun chairOwnerUid(item: Item?): String? {
-    if (item == null) return null
-    if (!item.tableUid.isNullOrEmpty()) return item.tableUid
-    if (!item.chairFor.isNullOrEmpty()) return item.chairFor
-    return null
-}
-
-fun isAutoChair(item: Item?): Boolean {
-    if (item == null) return false
-    if (item.autoChair) return true
-    return item.typeId == "autochair" || item.typeId == "autoChair"
-}
-
-fun clearOrphanChairs(layout: Layout): Int {
-    val uids = layout.items.mapNotNull { it?.uid }.toSet()
-    val orphans = layout.items.filter { isAutoChair(it) && chairOwnerUid(it)?.let { o -> o !in uids } == true }
-    if (orphans.isEmpty()) return 0
-    val drop = orphans.map { it.uid }.toSet()
-    layout.items.removeAll { it.uid in drop }
-    return drop.size
+/** 所有桌椅套組都重算一次自己的椅子（搬動／旋轉後、載入舊存檔後呼叫） */
+fun refreshAllTableSetChairs(layout: Layout): Int {
+    val tables = layout.items.filter { furnitureById(it.typeId)?.category == "table" }
+    // 先清空：排椅子時才不會撿到「上一次自己排的」位置（例如桌子剛搬走）
+    for (t in tables) t.chairs = null
+    // 依序配位，被配走的位置就不會再給下一張桌子 —— 先拿到的人優先。
+    // 平面圖裡桌子一列一列排得很密（同一列間隔 4 格、上下排只隔 2 格），
+    // 桌子四角的舊座位必須先被自己的桌子認領，否則會被上／下排的桌子搶去。
+    val claimed = mutableSetOf<String>()
+    var n = 0
+    for (t in tables) {
+        val def = furnitureById(t.typeId) ?: continue
+        val wanted = min(def.chairs, def.seats)
+        val slots = tableChairSlots(layout, t, claimed).take(wanted)
+        t.chairs = slots.map { Chair(it.x, it.y, it.facing) }.toMutableList()
+        for (c in t.chairs!!) claimed.add("${c.x},${c.y}")
+        n += t.chairs!!.size
+    }
+    return n
 }
 
 fun syncFootprints(layout: Layout): Int {
@@ -568,10 +656,10 @@ fun syncFootprints(layout: Layout): Int {
 
 fun rebuildTables(state: com.dreamrestaurant.core.GameState): List<TableState> {
     val layout = state.layout
-    clearOrphanChairs(layout)
     syncFootprints(layout)
+    // 桌椅套組的椅子依桌子目前的位置重算（舊存檔可能還沒有 chairs 資料）
+    refreshAllTableSetChairs(layout)
     recomputeReachability(layout)
-    orientChairs(layout)
     val next = computeTables(layout)
     val prev = state.sim.tables.associateBy { it.uid }
     for (t in next) {
@@ -626,35 +714,6 @@ private fun isFloorFree(layout: Layout, x: Int, y: Int, selfUid: String): Boolea
         if (x >= it.x && x < it.x + iw && y >= it.y && y < it.y + ih) return false
     }
     return true
-}
-
-fun autoPlaceChairs(state: Any, tableItem: Item, nextUid: (Any?) -> String): List<String> {
-    val layout: Layout = when (state) {
-        is Layout -> state
-        is com.dreamrestaurant.core.GameState -> state.layout
-        else -> throw IllegalArgumentException("autoPlaceChairs needs layout or state")
-    }
-    val def = furnitureById(tableItem.typeId)
-    val maxSeats = def?.seats ?: 2
-    val spots = tableNeighborSpots(layout, tableItem)
-    val count = min(maxSeats, spots.size)
-    val chairDef = furnitureByCategory("chair").firstOrNull() ?: return emptyList()
-    if (count <= 0) return emptyList()
-    val chairId = tableItem.chairTypeId ?: chairDef.id
-    val uids = mutableListOf<String>()
-    for (i in 0 until count) {
-        val spot = spots[i]
-        val uid = nextUid(state)
-        layout.items.add(
-            Item(
-                uid = uid, typeId = chairId, x = spot.x, y = spot.y, w = 1, h = 1,
-                rot = 0, durability = 100, broken = false,
-                autoChair = true, chairFor = tableItem.uid, tableUid = tableItem.uid
-            )
-        )
-        uids.add(uid)
-    }
-    return uids
 }
 
 fun nearestWalkable(layout: Layout, x: Int, y: Int, maxRadius: Int = 6): P? {

@@ -5,7 +5,7 @@ import { DISHES, getDish } from '../data/dishes.js';
 import { STAFF_POOL, staffById, makeCandidateList } from '../data/staff.js';
 import { LOCATIONS, getLocation } from '../data/locations.js';
 import { FURNITURE, furnitureById } from '../data/furniture.js';
-import { defaultLayout, rebuildTables, findAutoPlace, autoPlaceChairs, syncFootprints } from '../sim/build.js';
+import { defaultLayout, rebuildTables, findAutoPlace, refreshAllTableSetChairs, syncFootprints } from '../sim/build.js';
 import { makeRng, newSeed } from './rng.js';
 import { START_CASH, RATING_START, GRID_W, GRID_H, MENU_LIMIT, STAR_REQS, MAX_STARS } from './balance.js';
 
@@ -70,29 +70,29 @@ export function createNewGame(seed = newSeed(), opts = {}) {
     { typeId: 'fire_system', x: 25, y: 8 },
     { typeId: 'security_host', x: 0, y: 9 },
     // 第 1 排：六人宴會桌 ×2（左右各一，正上方／正下方刻意留空以坐滿 6 人）＋4 人雅桌 ×4
-    { typeId: 'table_6b', x: 1, y: 6 },
-    { typeId: 'table_4b', x: 5, y: 6 },
-    { typeId: 'table_4b', x: 9, y: 6 },
-    { typeId: 'table_4b', x: 13, y: 6 },
-    { typeId: 'table_4b', x: 17, y: 6 },
-    { typeId: 'table_6b', x: 21, y: 6 },
+    { typeId: 'table_set_6b', x: 1, y: 6 },
+    { typeId: 'table_set_4b', x: 5, y: 6 },
+    { typeId: 'table_set_4b', x: 9, y: 6 },
+    { typeId: 'table_set_4b', x: 13, y: 6 },
+    { typeId: 'table_set_4b', x: 17, y: 6 },
+    { typeId: 'table_set_6b', x: 21, y: 6 },
     // 第 2 排：4 人雅桌 ×5、二人雅座 ×1
-    { typeId: 'table_4b', x: 5, y: 9 },
-    { typeId: 'table_4b', x: 9, y: 9 },
-    { typeId: 'table_4b', x: 13, y: 9 },
-    { typeId: 'table_4b', x: 17, y: 9 },
-    { typeId: 'table_4b', x: 21, y: 9 },
-    { typeId: 'table_2b', x: 23, y: 9 },
+    { typeId: 'table_set_4b', x: 5, y: 9 },
+    { typeId: 'table_set_4b', x: 9, y: 9 },
+    { typeId: 'table_set_4b', x: 13, y: 9 },
+    { typeId: 'table_set_4b', x: 17, y: 9 },
+    { typeId: 'table_set_4b', x: 21, y: 9 },
+    { typeId: 'table_set_2b', x: 23, y: 9 },
     // 第 3 排：八人宴會長桌 1（原四人雅桌的位置）＋ 4 人雅桌 ×3、二人雅座 ×2
-    // table_8b 的腳印是 2 寬 × 3 高（x17–18, y13–15），椅子依「北 → 南 → 西 → 東」配位：
+    // table_set_8b 的腳印是 2 寬 × 3 高（x17–18, y13–15），椅子依「北 → 南 → 西 → 東」配位：
     //   北 (17,12)(18,12)、南 (17,15)(18,15)、西 (16,13)(16,14)(16,15)、東 (19,13)(19,14)(19,15)
     // 其中北側／西側各兩格就能坐滿 8 人；x=19 仍是走道、x=20–22 留給下方的吧台，
     // 所以搬動這張桌子時請用 node tools/_layout-check.mjs 確認「8 個座位都連通大門與出餐口」。
-    { typeId: 'table_4b', x: 5, y: 13 },
-    { typeId: 'table_4b', x: 9, y: 13 },
-    { typeId: 'table_4b', x: 13, y: 13 },
-    { typeId: 'table_8b', x: 17, y: 13 },
-    { typeId: 'table_2b', x: 23, y: 13 },
+    { typeId: 'table_set_4b', x: 5, y: 13 },
+    { typeId: 'table_set_4b', x: 9, y: 13 },
+    { typeId: 'table_set_4b', x: 13, y: 13 },
+    { typeId: 'table_set_8b', x: 17, y: 13 },
+    { typeId: 'table_set_2b', x: 23, y: 13 },
     // 櫃台與大型裝飾（避開桌椅腳印）
     { typeId: 'counter_bar', x: 21, y: 15 },
     { typeId: 'restroom_toilet', x: 23, y: 1 },
@@ -215,15 +215,10 @@ export function createNewGame(seed = newSeed(), opts = {}) {
     });
   }
 
-  // 開局桌子自動配椅子。autoPlaceChairs 會「push 進 state.layout.items」，
-  // 所以這裡必須迭代當下的桌子清單（用 filter 先取出快照），
-  // 而且 chairUids 一定要寫回 layout 裡那一筆 —— 先前寫在迭代變數上，
-  // 開局桌子的 chairUids 永遠是空的，刪除桌子時就帶不走自己的椅子（留下一堆孤兒椅）。
+  // 開局桌椅套組：椅子是桌子自己的資料（item.chairs），不再另外產生品項。
   // 先同步旋轉後的腳印，否則配椅子時會用到錯誤的佔用範圍。
   syncFootprints(state.layout);
-  for (const it of state.layout.items.filter((i) => furnitureById(i.typeId)?.category === 'table')) {
-    it.chairUids = autoPlaceChairs(state, it, nextUid);
-  }
+  refreshAllTableSetChairs(state.layout);
 
   // 開局基本裝潢：讓新店面看起來像間餐廳（燈具也會產生夜間光池）
   const decorPlan = ['ceiling_lamp', 'ceiling_lamp', 'pot_plant', 'flower_stand', 'jukebox', 'aquarium', 'carpet_red'];
@@ -373,6 +368,73 @@ export function starsRequirement(star) {
   return STAR_REQS[s] || STAR_REQS[MAX_STARS];
 }
 
+/**
+ * 舊存檔的桌椅遷移：把獨立的 chair_* 品項折進母桌，並把 table_* 換成 table_set_*。
+ *
+ * 認領順序（三種欄位都吃，因為舊資料三種都出現過）：
+ *   chair.chairFor → chair.tableUid → 母桌記錄的 chairUids
+ * 折進去的椅子會依「北 → 南 → 西 → 東」排序後寫成 item.chairs，
+ * 這樣座位的順序和舊版 autoPlaceChairs 一致（同一個桌子拿到同一組座位）。
+ * 認不到母桌的孤兒椅直接移除。
+ */
+const TABLE_ID_MAP = {
+  table_set_2a: 'table_set_2a', table_set_4a: 'table_set_4a', table_set_6a: 'table_set_6a',
+  table_set_2b: 'table_set_2b', table_set_4b: 'table_set_4b', table_set_6b: 'table_set_6b',
+  table_set_8b: 'table_set_8b'
+};
+
+export function mergeChairItemsIntoTableSets(items) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const isChairDef = (it) => String(it?.typeId || '').indexOf('chair_') === 0 || it?.typeId === 'chair';
+  // 1. 桌子換 id
+  for (const it of list) {
+    const mapped = TABLE_ID_MAP[it.typeId];
+    if (mapped) it.typeId = mapped;
+  }
+  // 2. 沒有椅子資料的桌子補上空的清單（新版一律由 item.chairs 帶座位）
+  const tables = list.filter((it) => furnitureById(it.typeId)?.category === 'table');
+  for (const t of tables) if (!Array.isArray(t.chairs)) t.chairs = [];
+  // 3. 椅子折進母桌
+  const chairItems = list.filter(isChairDef);
+  if (chairItems.length) {
+    const byUid = new Map(list.map((it) => [it.uid, it]));
+    const keep = [];
+    for (const c of chairItems) {
+      let owner = c.chairFor || c.tableUid || null;
+      if (!owner) {
+        for (const t of tables) {
+          if (Array.isArray(t.chairUids) && t.chairUids.indexOf(c.uid) >= 0) { owner = t.uid; break; }
+        }
+      }
+      const table = owner ? byUid.get(owner) : null;
+      if (table && Array.isArray(table.chairs)) {
+        table.chairs.push({ x: c.x, y: c.y, facing: c.facing || c.dir || '' });
+      }
+      // 認不到母桌 → 不保留（孤兒椅）
+    }
+    for (const it of list) {
+      if (!isChairDef(it)) keep.push(it);
+      delete it.chairUids;
+    }
+    // 座位順序：沿用舊版 autoPlaceChairs 的方向優先序，使座位與舊存檔一致
+    for (const t of tables) if (t.chairs.length) t.chairs = sortChairsAroundTable(t);
+    return keep;
+  }
+  for (const it of list) delete it.chairUids;
+  return list;
+}
+
+/** 舊存檔的椅子排序：北 → 南 → 西 → 東（同 autoPlaceChairs 的候選位順序） */
+function sortChairsAroundTable(table) {
+  const rank = (c) => {
+    const dx = c.x - (table.x + (table.w || 1) / 2);
+    const dy = c.y - (table.y + (table.h || 1) / 2);
+    if (Math.abs(dy) >= Math.abs(dx)) return dy < 0 ? 0 : 1;   // 北、南
+    return dx < 0 ? 2 : 3;                                      // 西、東
+  };
+  return [...table.chairs].sort((a, b) => rank(a) - rank(b) || a.x - b.x || a.y - b.y);
+}
+
 /** 遷移舊存檔 */
 export function migrate(raw) {
   if (!raw || typeof raw !== 'object') return null;
@@ -417,6 +479,12 @@ export function migrate(raw) {
   s.layout = s.layout || {};
   s.layout.items = s.layout.items || [];
   s.layout.rev = s.layout.rev || 1;
+  // v5：桌椅合併成單一套組品項（table_set_*）。
+  //   * 舊的 table_* id 換成對應的 table_set_*；
+  //   * 舊的獨立 chair_* 品項折進母桌的座位清單後移除（母桌靠 chairFor / tableUid /
+  //     chairUids 其中一種欄位認領自己的椅子）；
+  //   * 認不到母桌的孤兒椅直接丟掉，免得留下隱形佔位。
+  s.layout.items = mergeChairItemsIntoTableSets(s.layout.items);
   s.settings = s.settings || {};
   s.settings.fx = { pools: true, shadows: false, ao: false, vignette: false, outsideShade: false, shafts: false, ...(s.settings.fx || {}) };
   s.minuteFloat = s.minuteFloat ?? s.minute ?? 540;

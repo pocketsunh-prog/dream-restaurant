@@ -647,7 +647,6 @@ private fun StaffShiftTab(runner: GameRunner, state: GameState) {
 
 private val BUILD_CATEGORIES = listOf(
     "table" to "桌椅",
-    "chair" to "椅子",
     "counter" to "櫃台",
     "kitchen" to "廚具",
     "equipment" to "設備",

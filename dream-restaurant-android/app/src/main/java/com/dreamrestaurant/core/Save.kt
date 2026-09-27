@@ -1,6 +1,8 @@
 package com.dreamrestaurant.core
 
+import com.dreamrestaurant.data.furnitureById
 import com.dreamrestaurant.data.staffById
+import com.dreamrestaurant.sim.Chair
 import com.dreamrestaurant.sim.Item
 import com.dreamrestaurant.sim.Layout
 import com.dreamrestaurant.sim.P
@@ -156,19 +158,43 @@ fun appearanceOf(o: JSONObject): Appearance =
         name = optS(o, "name")
     )
 
+/**
+ * 一件傢俱的存檔。
+ *
+ * 桌椅合併之後，椅子是母桌自己的資料（`chairs` 陣列），新存檔只寫這個；
+ * `chairUids` / `chairFor` / `tableUid` / `autoChair` / `chairTypeId` 是舊版的欄位，
+ * 讀檔時仍然接受（見 [migrateLegacyChairs]），但不再寫出去。
+ */
 private fun itemJson(it: Item): JSONObject {
     val o = JSONObject()
     o.put("uid", it.uid); o.put("typeId", it.typeId)
     o.put("x", it.x); o.put("y", it.y); o.put("w", it.w); o.put("h", it.h)
     o.put("rot", it.rot); o.put("durability", it.durability); o.put("broken", it.broken)
-    if (it.chairUids != null) o.put("chairUids", arrOf(it.chairUids!!)) else o.put("chairUids", JSONObject.NULL)
-    if (it.chairFor != null) o.put("chairFor", it.chairFor) else o.put("chairFor", JSONObject.NULL)
-    if (it.tableUid != null) o.put("tableUid", it.tableUid) else o.put("tableUid", JSONObject.NULL)
-    o.put("autoChair", it.autoChair)
+    val chairs = it.chairs
+    if (chairs.isNullOrEmpty()) {
+        o.put("chairs", JSONObject.NULL)
+    } else {
+        val arr = JSONArray()
+        for (c in chairs) {
+            val cj = JSONObject()
+            cj.put("x", c.x); cj.put("y", c.y); cj.put("facing", c.facing)
+            arr.put(cj)
+        }
+        o.put("chairs", arr)
+    }
     o.put("rotManual", it.rotManual)
-    if (it.rotAuto != null) o.put("rotAuto", it.rotAuto) else o.put("rotAuto", JSONObject.NULL)
-    if (it.chairTypeId != null) o.put("chairTypeId", it.chairTypeId) else o.put("chairTypeId", JSONObject.NULL)
     return o
+}
+
+private fun chairsOf(o: JSONObject): MutableList<Chair>? {
+    if (!o.has("chairs") || o.isNull("chairs")) return null
+    val arr = o.optJSONArray("chairs") ?: return null
+    val out = mutableListOf<Chair>()
+    for (i in 0 until arr.length()) {
+        val c = arr.optJSONObject(i) ?: continue
+        out.add(Chair(optI(c, "x"), optI(c, "y"), optS(c, "facing", "S") ?: "S"))
+    }
+    return out.ifEmpty { null }
 }
 
 private fun itemOf(o: JSONObject): Item =
@@ -180,6 +206,8 @@ private fun itemOf(o: JSONObject): Item =
         rot = optI(o, "rot"),
         durability = optI(o, "durability", 100),
         broken = optB(o, "broken"),
+        chairs = chairsOf(o),
+        // 以下五個是舊存檔欄位，只在遷移時用得到
         chairUids = if (o.has("chairUids") && !o.isNull("chairUids")) listOfStr(o.optJSONArray("chairUids")) else null,
         chairFor = optS(o, "chairFor"),
         tableUid = optS(o, "tableUid"),
@@ -188,6 +216,101 @@ private fun itemOf(o: JSONObject): Item =
         rotAuto = optIO(o, "rotAuto"),
         chairTypeId = optS(o, "chairTypeId")
     )
+
+/**
+ * 舊存檔遷移：把「獨立的椅子品項」折進母桌的 [Item.chairs]，並把舊的
+ * `table_*` id 換成 `table_set_*`。
+ *
+ * 認領母桌的順序（舊資料三種欄位都出現過）：
+ *   `chairFor` → `tableUid` → 母桌自己的 `chairUids`
+ * 折進去的椅子依「北 → 南 → 西 → 東」排序，與舊版 `autoPlaceChairs` 的候選位
+ * 順序一致（同一張桌子拿到同一組座位，客人的座位不會搬家）。
+ * 認不到母桌的孤兒椅直接丟掉（新版沒有這種東西，留著會變成看不見的佔位）。
+ *
+ * @return 遷移後應該保留的 items
+ */
+fun migrateLegacyChairs(items: MutableList<Item>): MutableList<Item> {
+    // 1. 舊的桌子 id → 桌椅套組 id（椅子本身的 id 不用換，它們會被折進母桌）
+    for (it in items) LEGACY_TABLE_IDS[it.typeId]?.let { mapped -> it.typeId = mapped }
+    val isChair = { it: Item -> it.typeId.startsWith("chair_") || it.typeId == "chair" }
+    val legacyChairs = items.filter(isChair)
+    val tables = items.filter { !isChair(it) && furnitureById(it.typeId)?.category == "table" }
+    // 桌子一律先清掉舊欄位；chairs 只有在「沒有舊椅子可折」時才保留舊值
+    if (legacyChairs.isNotEmpty()) {
+        for (t in tables) t.chairs = t.chairs ?: mutableListOf()
+    }
+    if (legacyChairs.isEmpty()) {
+        // 新版存檔／沒有舊椅子：清掉所有舊欄位就結束
+        for (it in items) clearLegacyChairFields(it)
+        return items
+    }
+    // 先把「椅子 → 母桌」的對應算出來（要在清欄位之前，chairFor / tableUid / chairUids 都靠它）
+    val byUid = items.associateBy { it.uid }
+    val legacyChairsOf = mutableMapOf<String, MutableList<Item>>()
+    for (c in legacyChairs) {
+        val owner = c.chairFor ?: c.tableUid
+            ?: tables.firstOrNull { t -> t.chairUids?.contains(c.uid) == true }?.uid
+            ?: continue
+        legacyChairsOf.getOrPut(owner) { mutableListOf() }.add(c)
+    }
+    for (it in items) clearLegacyChairFields(it)
+    for ((ownerUid, list) in legacyChairsOf) {
+        val table = byUid[ownerUid] ?: continue
+        if (furnitureById(table.typeId)?.category != "table") continue
+        val out = table.chairs ?: mutableListOf<Chair>().also { table.chairs = it }
+        for (c in list) out.add(Chair(c.x, c.y, legacyChairFacing(table, c)))
+    }
+    for (t in tables) {
+        val list = t.chairs
+        if (list != null && list.isNotEmpty()) t.chairs = sortChairsAroundTable(t, list)
+    }
+    return items.filterNot(isChair).toMutableList()
+}
+
+/** 清掉只為了讀舊存檔而存在的欄位 */
+private fun clearLegacyChairFields(it: Item) {
+    it.chairUids = null
+    it.autoChair = false
+    it.chairFor = null
+    it.tableUid = null
+    it.chairTypeId = null
+}
+
+/**
+ * 舊椅子存檔只有座標與 `rotAuto`；面向 = 椅子看向桌子（＝桌子在那一側）。
+ * 先讀 `rotAuto`（舊版 `orientChairs` 算好的），沒有才用「相對桌心的方位」推導，
+ * 兩者都對齊 `rotToFacing`（0=S, 1=E, 2=N, 3=W）。
+ */
+private fun legacyChairFacing(table: Item, chair: Item): String {
+    chair.rotAuto?.let { rot ->
+        return when (((rot % 4) + 4) % 4) { 0 -> "S"; 1 -> "E"; 2 -> "N"; else -> "W" }
+    }
+    val dx = chair.x - (table.x + table.w / 2.0)
+    val dy = chair.y - (table.y + table.h / 2.0)
+    return if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+        if (dx > 0) "E" else "W"
+    } else {
+        if (dy > 0) "S" else "N"
+    }
+}
+
+/** 舊存檔的椅子排序：北 → 南 → 西 → 東（同 autoPlaceChairs 的候選位順序） */
+private fun sortChairsAroundTable(table: Item, chairs: MutableList<Chair>): MutableList<Chair> {
+    fun rank(c: Chair): Int {
+        val dx = c.x - (table.x + table.w / 2.0)
+        val dy = c.y - (table.y + table.h / 2.0)
+        if (kotlin.math.abs(dy) >= kotlin.math.abs(dx)) return if (dy < 0) 0 else 1
+        return if (dx < 0) 2 else 3
+    }
+    return chairs.sortedWith(compareBy({ rank(it) }, { it.x }, { it.y })).toMutableList()
+}
+
+/** 舊版桌子 id → 桌椅套組 id（與 src/core/state.js#TABLE_ID_MAP 對齊） */
+val LEGACY_TABLE_IDS: Map<String, String> = mapOf(
+    "table_2a" to "table_set_2a", "table_4a" to "table_set_4a", "table_6a" to "table_set_6a",
+    "table_2b" to "table_set_2b", "table_4b" to "table_set_4b", "table_6b" to "table_set_6b",
+    "table_8b" to "table_set_8b"
+)
 
 private fun layoutJson(l: Layout): JSONObject {
     val o = JSONObject()
@@ -218,6 +341,8 @@ private fun layoutOf(o: JSONObject): Layout {
     l.items = mutableListOf()
     val items = o.optJSONArray("items")
     if (items != null) for (i in 0 until items.length()) items.optJSONObject(i)?.let { l.items.add(itemOf(it)) }
+    // v5 遷移：舊版椅子是獨立品項 → 折進母桌的 chairs，舊 table_* id → table_set_*
+    l.items = migrateLegacyChairs(l.items)
     l.door = pOf(o.optJSONObject("door")) ?: P(0, 0)
     l.outside = pOf(o.optJSONObject("outside")) ?: P(0.0, 0.0)
     l.kitchenTiles = pListIn(o.optJSONArray("kitchenTiles"))
@@ -1213,6 +1338,14 @@ fun deserialize(raw: JSONObject): GameState? {
 
 class SaveManager(private val storage: SaveStorage) {
 
+    /**
+     * 直接寫入一份原始存檔內容（測試用：用來驗證舊版存檔的遷移路徑）。
+     * 遊戲流程不會呼叫它。
+     */
+    fun saveRawForTest(slot: String, json: String) {
+        storage.write(saveKey(slot), json)
+    }
+
     fun save(state: GameState, slot: String, label: String = ""): ActionResult {
         val payload = JSONObject()
         payload.put("version", SAVE_VERSION)
@@ -1228,8 +1361,7 @@ class SaveManager(private val storage: SaveStorage) {
         }
     }
 
-    fun load(slot: String): LoadResult {
-        val raw = storage.read(saveKey(slot)) ?: return LoadResult(false, error = "這個槽位沒有存檔")
+    fun load(slot: String): LoadResult {        val raw = storage.read(saveKey(slot)) ?: return LoadResult(false, error = "這個槽位沒有存檔")
         return try {
             val payload = JSONObject(raw)
             val state = deserialize(payload.optJSONObject("state") ?: JSONObject())
