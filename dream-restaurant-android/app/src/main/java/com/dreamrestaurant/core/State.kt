@@ -77,8 +77,8 @@ class Duties(
     var serve: Boolean = true,
     var order: Boolean = true,
     var bus: Boolean = true,
-    var cleanRestroom: Boolean = false,
-    var cleanFloor: Boolean = false,
+    var cleanRestroom: Boolean = true,
+    var cleanFloor: Boolean = true,
     var cashier: Boolean = false
 )
 

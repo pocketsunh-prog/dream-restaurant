@@ -20,6 +20,7 @@ sealed class GameAction {
 
     /* 進貨 */
     data class BuyStock(val dishId: String, val servings: Int = 10) : GameAction()
+    data class BuyStockAll(val target: Int = 30) : GameAction()
 
     /* 員工 */
     data class Hire(val candidateId: String) : GameAction()
@@ -81,6 +82,7 @@ fun reduce(state: GameState?, action: GameAction?): ActionResult {
         is GameAction.MenuToggle -> Actions.menuToggle(state, action.dishId)
 
         is GameAction.BuyStock -> Actions.buyStock(state, action.dishId, action.servings)
+        is GameAction.BuyStockAll -> Actions.buyStockAll(state, action.target)
 
         is GameAction.Hire -> Actions.hire(state, action.candidateId)
         is GameAction.Fire -> Actions.fire(state, action.uid)

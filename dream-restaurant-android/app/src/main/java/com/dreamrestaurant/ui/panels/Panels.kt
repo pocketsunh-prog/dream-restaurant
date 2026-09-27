@@ -40,6 +40,7 @@ import com.dreamrestaurant.data.FURNITURE
 import com.dreamrestaurant.data.getDish
 import com.dreamrestaurant.data.getLocation
 import com.dreamrestaurant.data.staffById
+import com.dreamrestaurant.sim.buyCost
 import com.dreamrestaurant.ui.GameRunner
 import com.dreamrestaurant.ui.audio.GameAudio
 import java.util.Locale
@@ -432,6 +433,34 @@ private fun MenuTab(runner: GameRunner, state: GameState) {
 @Composable
 private fun StockTab(runner: GameRunner, state: GameState) {
     CardBox("庫存") {
+        // 全部進貨：一次把所有上架料理補到 target 份
+        val allTarget = 30
+        val allCost = state.menu.filter { it.active }.sumOf { entry ->
+            val have = (state.stock[entry.dishId] ?: 0) + (state.store[entry.dishId] ?: 0) +
+                state.suppliers.filter { it.dishId == entry.dishId }.sumOf { it.servings }
+            val need = allTarget - have
+            if (need <= 0) 0 else buyCost(entry, need, state.sim.supplierPriceMul)
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "全部進貨（補到 $allTarget 份）",
+                color = Color.White,
+                fontSize = 13.sp,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                "NT$ ${money(allCost)}",
+                color = if (allCost > 0) Color(0xFF66BB6A) else Color(0xFF8494b8),
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.width(8.dp))
+            Act("全部進貨", enabled = allCost > 0) {
+                runner.dispatch(GameAction.BuyStockAll(allTarget))
+            }
+        }
         if (state.menu.isEmpty()) {
             Text("菜單裡沒有品項可進貨。", color = Color(0xFF8494b8), fontSize = 12.sp)
         }

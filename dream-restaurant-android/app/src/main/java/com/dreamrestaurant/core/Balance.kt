@@ -209,6 +209,49 @@ data class StarReq(
     val bestRank1: Boolean, val firstTwice: Boolean, val firstThrice: Boolean, val text: String
 )
 
+data class StarProgress(
+    val nextStar: Int?,
+    val community: Triple<Double, Int?, Boolean>,
+    val outside: Triple<Double, Int?, Boolean>,
+    val days: Pair<Int, Boolean>,
+    val rank: Triple<Int?, Int?, Boolean>?,
+    val bestRank1: Pair<Int?, Boolean>?,
+    val firstTwice: Pair<Int, Boolean>?,
+    val firstThrice: Pair<Int, Boolean>?,
+    val text: String
+)
+
+fun starProgress(state: GameState): StarProgress {
+    val cur = min(B.MAX_STARS, max(1, state.stars))
+    val nextStar = min(B.MAX_STARS, cur + 1)
+    if (cur >= B.MAX_STARS) {
+        return StarProgress(
+            nextStar = null,
+            community = Triple(state.reputation.community, null, true),
+            outside = Triple(state.reputation.outside, null, true),
+            days = Pair(state.day, true),
+            rank = null,
+            bestRank1 = null,
+            firstTwice = null,
+            firstThrice = null,
+            text = "已達 ${B.MAX_STARS} 星，挑戰年度大獎"
+        )
+    }
+    val req = B.STAR_REQS[nextStar]
+    val rank = state.stats.magazine.lastTotalRank
+    return StarProgress(
+        nextStar = nextStar,
+        community = Triple(state.reputation.community, req.community, state.reputation.community >= req.community),
+        outside = Triple(state.reputation.outside, req.outside, state.reputation.outside >= req.outside),
+        days = Pair(state.day, state.day >= req.days),
+        rank = if (req.rank != null) Triple(rank, req.rank, rank != null && rank <= req.rank) else null,
+        bestRank1 = if (req.bestRank1) Pair(state.stats.magazine.bestTotalRank, state.stats.magazine.bestTotalRank == 1) else null,
+        firstTwice = if (req.firstTwice) Pair(state.stats.magazine.firstPlaceWeeks, state.stats.magazine.firstPlaceWeeks >= 2) else null,
+        firstThrice = if (req.firstThrice) Pair(state.stats.magazine.firstPlaceWeeks, state.stats.magazine.firstPlaceWeeks >= 3) else null,
+        text = req.text
+    )
+}
+
 data class CustomerType(
     val id: String, val name: String, val partyMin: Int, val partyMax: Int,
     val tags: List<String>, val taste: Int, val bucket: String

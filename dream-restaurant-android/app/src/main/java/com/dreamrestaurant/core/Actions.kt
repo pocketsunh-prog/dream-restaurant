@@ -251,6 +251,30 @@ object Actions {
         return ok("$name 進貨 $n 份，${B.DELIVERY_MINUTES} 分鐘後到貨")
     }
 
+    /**
+     * 全部進貨：一次把所有上架料理補到 [target] 份。
+     * 規則與逐筆叫貨相同（庫存上限、現金、停售），現金不足時停手並回報已訂部分。
+     */
+    fun buyStockAll(state: GameState, target: Int = 30): ActionResult {
+        val mul = state.sim.supplierPriceMul
+        var ordered = 0
+        var totalCost = 0.0
+        for (entry in state.menu.filter { it.active }) {
+            val have = (state.stock[entry.dishId] ?: 0) + (state.store[entry.dishId] ?: 0) +
+                state.suppliers.filter { it.dishId == entry.dishId }.sumOf { it.servings }
+            val need = target - have
+            if (need <= 0) continue
+            val cost = buyCost(entry, need, mul)
+            if (cost > state.cash) break
+            val res = buyStock(state, entry.dishId, need)
+            if (!res.ok) break
+            totalCost += cost
+            ordered += need
+        }
+        if (ordered == 0) return fail("沒有需要補貨的料理，或現金不足。")
+        return ok("已叫貨 $ordered 份，共 ${formatMoney(totalCost)}，${B.DELIVERY_MINUTES} 分鐘後到貨。")
+    }
+
     /* -------------------------------------------------------------- 員工 */
 
     fun hire(state: GameState, candidateId: String): ActionResult {

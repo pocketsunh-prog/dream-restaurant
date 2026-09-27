@@ -659,12 +659,12 @@ private fun autoTasks(state: GameState) {
             createTask(state, "bus", tableUid = t.uid)
         }
     }
-    if (state.sim.dirt.restroom > 45 &&
+    if (state.sim.dirt.restroom > 60 &&
         state.staff.any { it.role == "waiter" && it.duties.cleanRestroom }
     ) {
         createTask(state, "cleanRestroom", cleanTarget = "restroom")
     }
-    if (state.sim.dirt.floor > 55 && state.staff.any { it.role == "waiter" && it.duties.cleanFloor }) {
+    if (state.sim.dirt.floor > 60 && state.staff.any { it.role == "waiter" && it.duties.cleanFloor }) {
         createTask(state, "cleanFloor", cleanTarget = "floor")
     }
     for (c in state.sim.customers) {

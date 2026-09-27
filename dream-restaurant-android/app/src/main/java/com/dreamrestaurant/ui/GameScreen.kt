@@ -54,6 +54,7 @@ import com.dreamrestaurant.core.GameAction
 import com.dreamrestaurant.core.GameState
 import com.dreamrestaurant.core.UiMsg
 import com.dreamrestaurant.core.round
+import com.dreamrestaurant.core.starProgress
 import com.dreamrestaurant.data.furnitureById
 import com.dreamrestaurant.data.getDish
 import com.dreamrestaurant.sim.Layout
@@ -183,7 +184,7 @@ fun GameScreen(runner: GameRunner) {
             ) {
             RoomCanvas(runner, state, Modifier.fillMaxSize())
             if (uiMsg != null) {
-                NoticeBanner(uiMsg, runner, Modifier.align(Alignment.Center))
+                NoticeBanner(uiMsg, runner, state, Modifier.align(Alignment.Center))
             }
             val logLine = state.log.lastOrNull()
             if (logLine != null) {
@@ -413,8 +414,8 @@ private fun Chip(text: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun NoticeBanner(msg: UiMsg, runner: GameRunner, modifier: Modifier = Modifier) {
-    val title = describeMsg(msg)
+private fun NoticeBanner(msg: UiMsg, runner: GameRunner, state: GameState, modifier: Modifier = Modifier) {
+    val title = describeMsg(msg, state)
     Row(
         modifier
             .background(Color(0xFF1f2a4d))
@@ -430,11 +431,37 @@ private fun NoticeBanner(msg: UiMsg, runner: GameRunner, modifier: Modifier = Mo
     }
 }
 
-private fun describeMsg(msg: UiMsg): String = when (msg.type) {
+private fun describeMsg(msg: UiMsg, state: GameState): String = when (msg.type) {
     "dayEnd" -> {
         val r = msg.record
-        if (r != null) "第 ${msg.day} 天打烊：營業額 NT$ ${String.format(Locale.US, "%,d", r.revenue)}、淨利 NT$ ${String.format(Locale.US, "%,d", r.profit)}、來客 ${r.guests} 人"
+        val base = if (r != null) "第 ${msg.day} 天打烊：營業額 NT$ ${String.format(Locale.US, "%,d", r.revenue)}、淨利 NT$ ${String.format(Locale.US, "%,d", r.profit)}、來客 ${r.guests} 人"
         else "第 ${msg.day} 天打烊"
+        val sp = starProgress(state)
+        val reqLines = mutableListOf<String>()
+        reqLines.add("下一星需求（${sp.nextStar} 星）：")
+        val cOk = if (sp.community.third) "✓" else "✗"
+        reqLines.add("  社區評價 ${sp.community.first.toInt()}/${sp.community.second} $cOk")
+        val oOk = if (sp.outside.third) "✓" else "✗"
+        reqLines.add("  區外評價 ${sp.outside.first.toInt()}/${sp.outside.second} $oOk")
+        val dOk = if (sp.days.second) "✓" else "✗"
+        reqLines.add("  營業天數 ${sp.days.first}/${B.STAR_REQS[sp.nextStar!!].days} $dOk")
+        if (sp.rank != null) {
+            val rOk = if (sp.rank.third) "✓" else "✗"
+            reqLines.add("  週排名 ${sp.rank.first ?: "-"}/前${sp.rank.second} $rOk")
+        }
+        if (sp.bestRank1 != null) {
+            val bOk = if (sp.bestRank1.second) "✓" else "✗"
+            reqLines.add("  曾排名第一 ${bOk}")
+        }
+        if (sp.firstTwice != null) {
+            val fOk = if (sp.firstTwice.second) "✓" else "✗"
+            reqLines.add("  連兩週第一 ${sp.firstTwice.first}/2 $fOk")
+        }
+        if (sp.firstThrice != null) {
+            val fOk = if (sp.firstThrice.second) "✓" else "✗"
+            reqLines.add("  連三週第一 ${sp.firstThrice.first}/3 $fOk")
+        }
+        base + "\n" + reqLines.joinToString("\n")
     }
     "settle" -> "第 ${msg.week} 週雜誌結算完成"
     "gameover" -> "現金見底，餐廳倒閉了"
@@ -538,7 +565,14 @@ private fun DrawScope.drawRoom(state: GameState, frame: Long, tm: TextMeasurer) 
         val depth = (item.x + item.w / 2f) + (item.y + item.h / 2f)
         objs.add(RObj(depth, KIND_ITEM, i, chair = isChairItem(item)))
     }
-    for ((i, c) in state.sim.customers.withIndex()) objs.add(RObj((c.x + c.y).toFloat(), KIND_CUSTOMER, i))
+    for ((i, c) in state.sim.customers.withIndex()) {
+        val depth = if (isSeatedState(c.state)) {
+            val chair = chairAt(state, c.x, c.y)
+            if (chair != null) (chair.x + chair.w / 2f) + (chair.y + chair.h / 2f) + 0.1f
+            else (c.x + c.y).toFloat()
+        } else (c.x + c.y).toFloat()
+        objs.add(RObj(depth, KIND_CUSTOMER, i))
+    }
     for ((i, s) in state.staff.withIndex()) objs.add(RObj((s.x + s.y).toFloat(), KIND_STAFF, i))
     for ((i, w) in state.sim.walkers.withIndex()) objs.add(RObj((w.x + w.y).toFloat(), KIND_WALKER, i))
     objs.sortWith { a, b -> objCompare(a, b) }
@@ -1112,6 +1146,22 @@ private fun DrawScope.drawStaff(s: com.dreamrestaurant.core.HiredStaff, idx: Int
         hair = Color(HAIRS[(idx * 5) % HAIRS.size]),
         hat = if (chef) Color(0xFFf4f6fb) else null, dim = s.state == "off"
     )
+    // 端著食物：在手中畫一個托盤（deliver）或髒盤子（bus）
+    if (s.state == "toTask" && s.task != null) {
+        val carryingDish = s.task == "deliver"
+        val carryingBus = s.task == "bus"
+        if (carryingDish || carryingBus) {
+            val trayColor = if (carryingDish) Color(0xFFE0E0E0) else Color(0xFFBDBDBD)
+            val dishColor = if (carryingDish) Color(0xFFFFCC80) else Color(0xFF9E9E9E)
+            val handY = p.y - 18f
+            val handX = p.x + 8f
+            // 托盤
+            drawRoundRect(trayColor, topLeft = Offset(handX - 6f, handY - 2f), size = Size(12f, 4f), cornerRadius = CornerRadius(2f, 2f))
+            // 盤子
+            drawCircle(dishColor, radius = 4f, center = Offset(handX, handY - 3f))
+            drawCircle(Color(0xFF0e1426).copy(alpha = 0.3f), radius = 4f, center = Offset(handX, handY - 3f), style = Stroke(1f))
+        }
+    }
     if (s.state == "off") {
         drawLine(Color(0xFF90A4AE), p - Offset(6f, 26f), p - Offset(-6f, 6f), strokeWidth = 2f)
     }
