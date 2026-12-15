@@ -12,6 +12,29 @@
 > 啟動方式見該資料夾的 `README.md`，或用本專案的伺服器開
 > <http://127.0.0.1:8080/dream-restaurant-3d/>。兩個版本完全分離，互不影響。
 
+## 畫面
+
+**2D 版（本專案）** — 營業中的店內與夜間街景：
+
+| 營業中 | 夜間 |
+|---|---|
+| ![營業中的店內](shots-2d/after_2d_art_live.png) | ![夜間](shots-2d/after_2d_art_night.png) |
+
+近距離的桌椅、餐具與人物細節：
+
+![美術近景](shots-2d/after_2d_art_zoom.png)
+
+<details>
+<summary>2D 美術升級前後比較（點開）</summary>
+
+| 升級前 | 升級後 |
+|---|---|
+| ![升級前](shots-2d/before_2d_art.png) | ![升級後](shots-2d/after_2d_art.png) |
+
+全品項美術一覽（桌椅套組、裝潢、設備與人物）：![全品項美術一覽](shots-2d/art-preview.png)
+
+</details>
+
 ---
 
 ## 快速開始
