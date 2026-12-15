@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>2D art preview</title>
+<style>
+  body { margin:0; background:#1b1e24; color:#d8e0d0; font:12px Consolas,monospace; }
+  canvas { display:block; }
+  #wrap { padding:10px; }
+  h2 { font-size:13px; color:#ffd98a; margin:8px 0 4px; }
+  #grid { display:grid; grid-template-columns:repeat(8,1fr); gap:4px; }
+  .cell { background:#2a2f3a; border:1px solid #3a4150; text-align:center; padding:2px 0 4px; }
+  .cell canvas { margin:0 auto; image-rendering:pixelated; }
+  .cell span { display:block; font-size:10px; color:#9fb0c4; }
+</style></head>
+<body>
+<div id="wrap">
+  <h2>People (3x)</h2>
+  <canvas id="people" width="1400" height="520" style="image-rendering:pixelated;background:#2a2f3a"></canvas>
+  <h2>Furniture (2.4x)</h2>
+  <div id="grid"></div>
+</div>
+<script type="module">
+import { drawPerson, drawFurniture, appearanceFromSeed } from '../src/render/sprites.js';
+import { FURNITURE } from '../src/data/furniture.js';
+
+const pc = document.getElementById('people');
+const px = pc.getContext('2d');
+px.imageSmoothingEnabled = false;
+px.fillStyle = '#2a2f3a';
+px.fillRect(0, 0, pc.width, pc.height);
+const S = 3;
+px.font = `${11}px Consolas`;
+px.textBaseline = 'top';
+// staff
+const kinds = ['student', 'office', 'family', 'tourist', 'critic', 'vip', null];
+const poses = ['walk', 'idle', 'carry', 'eat', 'seated', 'angry'];
+let col = 0;
+for (const kind of kinds) {
+  for (let pi = 0; pi < poses.length; pi++) {
+    const pose = poses[pi];
+    if (kind === null && pose !== 'walk' && pose !== 'carry') continue;
+    const isStaff = kind === null;
+    const app = isStaff
+      ? appearanceFromSeed(pose === 'carry' ? 'waiter-a' : 'chef-b', pose === 'carry' ? 'waiter' : 'chef')
+      : appearanceFromSeed(kind + pi, kind);
+    const x = 50 + (col % 10) * 130;
+    const y = 90 + Math.floor(col / 10) * 150;
+    // draw at 3x
+    px.save();
+    px.translate(x, y);
+    px.scale(S, S);
+    drawPerson(px, app, 0, 0, {
+      dir: 'S', frame: pi, pose, seated: pose === 'seated' || pose === 'eat',
+      kind: isStaff ? null : kind, uniform: isStaff ? (pose === 'carry' ? 'waiter' : 'chef') : null,
+      mood: pi === 1 ? 40 : pi === 4 ? -8 : pi === 5 ? -60 : 0,
+      shadows: true,
+    });
+    px.restore();
+    px.fillStyle = '#9fb0c4';
+    px.fillText((isStaff ? (pose === 'carry' ? 'waiter' : 'chef') : kind) + ' ' + pose, x - 32, y + 8);
+    col++;
+  }
+}
+// grid furniture
+const grid = document.getElementById('grid');
+function tryItem(f, opts) {
+  const cv = document.createElement('canvas');
+  const W = 220, H = 230;
+  cv.width = W; cv.height = H;
+  cv.style.width = (W * 0.95) + 'px';
+  cv.style.height = (H * 0.95) + 'px';
+  const c = cv.getContext('2d');
+  c.imageSmoothingEnabled = false;
+  c.fillStyle = '#3a3528';
+  c.fillRect(0, 0, W, H);
+  try {
+    drawFurniture(c, f.id, W / 2, H - 50, Object.assign({ w: f.w, h: f.h, rot: 0, frame: 1, shadows: true }, opts || {}));
+  } catch (e) {
+    c.fillStyle = '#f44';
+    c.fillText(String(e.message), 6, 12);
+  }
+  const cell = document.createElement('div');
+  cell.className = 'cell';
+  cell.appendChild(cv);
+  const sp = document.createElement('span');
+  sp.textContent = f.id;
+  cell.appendChild(sp);
+  grid.appendChild(cell);
+}
+for (const f of FURNITURE) {
+  if (f.category === 'table') tryItem(f, { seats: f.seats, occupied: 2 });
+  else tryItem(f);
+}
+</script>
+</body></html>

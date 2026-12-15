@@ -106,7 +106,10 @@ async function run() {
   const bar = () => doc.querySelector('.item-bar');
   const itemByUid = (uid) => st().layout.items.find((i) => i.uid === uid);
   const firstTable = () => st().layout.items.find((i) => i.typeId.startsWith('table_'));
-  const firstChair = () => st().layout.items.find((i) => i.typeId.startsWith('chair_'));
+  const categoryOf = (typeId) => { const d = FURNITURE.find((f) => f.id === typeId); return d ? d.category : null; };
+  /** 桌椅套組的椅子是桌子的 item.chairs（不是獨立品項） */
+  const tableSets = () => st().layout.items.filter((i) => categoryOf(i.typeId) === 'table');
+  const allChairSeats = () => tableSets().flatMap((t) => (Array.isArray(t.chairs) ? t.chairs : []).map((c) => ({ x: c.x, y: c.y, facing: c.facing, tableUid: t.uid })));
 
   /**
    * 用「玩家現在真的會選到誰」來判斷畫面上那一點是誰。
@@ -137,7 +140,14 @@ async function run() {
     const visualHit = renderer.hitTestItemAt ? renderer.hitTestItemAt(lx, ly) : null;
     const visual = visualHit && visualHit.item ? visualHit.item : null;
     if (visual) return visual;
-    return itemAt(L, tile.x, tile.y) || null;
+    const direct = itemAt(L, tile.x, tile.y);
+    if (direct) return direct;
+    // 第 4 層：四鄰格（點桌椅套組的椅子格時，椅子不是獨立 item → 由相鄰的桌子回退命中）
+    for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+      const near = itemAt(L, tile.x + dx, tile.y + dy);
+      if (near) return near;
+    }
+    return null;
   }
   /** 指標的浮點格座標是否落在那件傢俱自己的腳印菱形內（與 main.js 同一條公式）。 */
   function inOwnDiamond(f, it) {
@@ -262,22 +272,45 @@ async function run() {
     }
   }
 
-  /* ---------- 6. 椅子：選取 + 旋轉 ---------- */
-  const chair = firstChair();
-  ok(!!chair, '找到起始椅子', chair ? `${chair.typeId}@${chair.x},${chair.y}` : '');
-  if (chair) {
-    fire('mousedown', clientOf(chair.x, chair.y));
-    fire('mouseup', clientOf(chair.x, chair.y));
-    await sleep(100);
-    const selChair = DREAM.view.selectionUid;
-    ok(!!selChair && selChair.startsWith('u'), '點椅子可以選取', `selectionUid=${selChair}`);
+  /* ---------- 6. 桌椅套組：點椅子格選到母桌、旋轉時椅子重算（合併後的模型） ---------- */
+  // 椅子已不是獨立品項（沒有 chair_* item），它們是桌子的 item.chairs。
+  // 玩家點椅子格 → main.js#itemAtPointer 的四鄰回退會選到母桌；旋轉母桌 → 椅子自動重算。
+  let chairSel = null;
+  for (const t of tableSets()) {
+    for (const seat of (Array.isArray(t.chairs) ? t.chairs : [])) {
+      const picked = pickAt({ x: seat.x, y: seat.y });
+      if (picked && picked.uid === t.uid) { chairSel = { table: t, seat }; break; }
+    }
+    if (chairSel) break;
+  }
+  ok(!!chairSel, '找到「點椅子格會選到母桌」的桌椅套組',
+    chairSel ? `${chairSel.table.typeId}@${chairSel.table.x},${chairSel.table.y} 椅子 ${chairSel.table.chairs.length} 張` : '');
+  ok(!st().layout.items.some((i) => String(i.typeId).startsWith('chair_')),
+    '椅子不是獨立品項（全都在桌子的 chairs 資料裡）', `桌套組 ${tableSets().length} 組`);
+  if (chairSel) {
+    const tUid = chairSel.table.uid;
+    const pt = clientOf(chairSel.seat.x, chairSel.seat.y);
+    fire('mousedown', pt);
+    fire('mouseup', pt);
+    await waitFor(() => (DREAM.view.selectionUid ? true : null), 2500);
+    const selTable = DREAM.view.selectionUid;
+    ok(selTable === tUid, '點椅子格可以選取它所屬的桌椅套組', `selectionUid=${selTable} / 期待 ${tUid}`);
     const cRot = findButton(bar(), '旋轉');
-    if (cRot) {
-      const a0 = itemByUid(selChair)?.rot | 0;
+    if (cRot && selTable === tUid) {
+      const a0 = itemByUid(tUid)?.rot | 0;
+      const beforeChairs = (itemByUid(tUid)?.chairs || []).length;
       cRot.dispatchEvent(new win.MouseEvent('click', { bubbles: true }));
-      await sleep(100);
-      const a1 = itemByUid(selChair)?.rot | 0;
-      ok(a1 !== a0, '椅子可以旋轉（改面向）', `${a0} → ${a1}`);
+      await waitFor(() => { const it = itemByUid(tUid); return it && it.rot !== a0 ? true : null; }, 2500);
+      const afterItem = itemByUid(tUid);
+      const a1 = afterItem?.rot | 0;
+      ok(a1 !== a0, '桌子可以旋轉（套組椅子跟著重算）', `${a0} → ${a1}`);
+      const chairsOk = !!afterItem && Array.isArray(afterItem.chairs)
+        && afterItem.chairs.length === beforeChairs
+        && afterItem.chairs.every((c) => Number.isFinite(c.x) && Number.isFinite(c.y) && typeof c.facing === 'string');
+      ok(chairsOk, '旋轉後套組椅子仍然齊全且面向有效', afterItem ? `${afterItem.chairs.length} 張` : '找不到桌椅套組');
+      // 旋轉後椅子仍然不能落在桌子自己的腳印內
+      const inside = afterItem ? (afterItem.chairs || []).filter((c) => c.x >= afterItem.x && c.x < afterItem.x + (afterItem.w || 1) && c.y >= afterItem.y && c.y < afterItem.y + (afterItem.h || 1)).length : 0;
+      ok(inside === 0, '旋轉後沒有椅子跑進桌子的腳印內', `inside=${inside}`);
     }
   }
 
@@ -369,12 +402,25 @@ async function run() {
   }
   const chairStats = () => {
     const L = st().layout;
-    const chairs = L.items.filter((i) => String(i.typeId).startsWith('chair_'));
-    const uids = new Set(L.items.map((i) => i.uid));
+    // 合併後：椅子是桌子的 item.chairs（不是獨立 item）。
+    // chairs = 全場套組附的椅子數；linked = 有母桌且母桌是 table 的椅子數；orphans = 不該存在的椅子（只剩異常資料）。
+    let chairs = 0;
+    let linked = 0;
+    let orphans = 0;
+    for (const i of L.items) {
+      const cs = Array.isArray(i.chairs) ? i.chairs : [];
+      chairs += cs.length;
+      if (categoryOf(i.typeId) === 'table') linked += cs.length;
+      else if (cs.length) orphans += cs.length;
+    }
+    // 舊格式殘留的獨立 chair_* 也算孤兒（正常情況下應該是 0 個）
+    for (const i of L.items) {
+      if (String(i.typeId).startsWith('chair_')) { chairs += 1; orphans += 1; }
+    }
     return {
-      chairs: chairs.length,
-      linked: chairs.filter((c) => c.tableUid || c.chairFor).length,
-      orphans: chairs.filter((c) => { const o = c.tableUid || c.chairFor; return !!o && !uids.has(o); }).length
+      chairs,
+      linked,
+      orphans
     };
   };
   const seatCountNow = () => st().sim.tables.reduce((a, t) => a + t.seats.length, 0);
@@ -390,8 +436,11 @@ async function run() {
     const chairsBefore = chairStats().chairs;
     const seatsBefore = seatCountNow();
     const cashBefore = st().cash;
-    const chairPos = (t.chairUids || []).map((u) => itemByUid(u)).filter(Boolean).map((c) => ({ x: c.x, y: c.y }));
-    const group = [t.uid, ...(t.chairUids || [])];
+    // 合併後椅子不是獨立 item，而是套組自己的 chairs 資料；「一組」只有母桌這 1 件傢俱。
+    const chairPos = (Array.isArray(t.chairs) ? t.chairs : []).map((c) => ({ x: c.x, y: c.y }));
+    const group = [t.uid];
+    ok(Array.isArray(t.chairs) && t.chairs.length > 0, `${typeId} 的桌椅套組自帶 ${wantChairs} 張椅子（item.chairs）`,
+      `chairs=${Array.isArray(t.chairs) ? t.chairs.length : 'none'}`);
 
     // 診斷：這張桌子的每個腳印格，繪圖層的命中盒判給誰（已知落差，見檔尾）
     let stolen = 0;
@@ -412,7 +461,7 @@ async function run() {
     ok(group.every((u) => !st().layout.items.some((i) => i.uid === u)), `${typeId} 的桌椅全部一起移除`, `一組 ${group.length} 件`);
     ok(after === before - group.length, `一次操作移除了 ${group.length} 件傢俱`, `${before} → ${after}`);
     const st2 = chairStats();
-    ok(st2.chairs === chairsBefore - wantChairs, `椅子數少了 ${wantChairs} 張`, `${chairsBefore} → ${st2.chairs}`);
+    ok(st2.chairs === chairsBefore - wantChairs, `套組椅子數少了 ${wantChairs} 張`, `${chairsBefore} → ${st2.chairs}`);
     ok(seatCountNow() === seatsBefore - wantChairs, `座位數少了 ${wantChairs} 席`, `${seatsBefore} → ${seatCountNow()}`);
     ok(st2.orphans === 0, `刪除後沒有孤兒椅（${typeId}）`, String(st2.orphans));
 
@@ -425,9 +474,12 @@ async function run() {
     ok(blocked.length === 0, '桌子腳印上沒有任何殘留傢俱', blocked.slice(0, 3).map((c) => `${c.x},${c.y}`).join(' '));
     const chairBlocked = chairPos.filter((c) => L2.items.some((i) => c.x >= i.x && c.x < i.x + (i.w || 1) && c.y >= i.y && c.y < i.y + (i.h || 1)));
     ok(chairBlocked.length === 0, '椅子格也都空出來了', chairBlocked.length ? `${chairBlocked.length} 格仍有東西` : `${chairPos.length} 格`);
-    const placeable = [];
-    for (const c of chairPos) if (canPlace(L2, 'chair_wood', c.x, c.y).ok) placeable.push(c);
-    ok(placeable.length === chairPos.length, '每一個椅子格都立刻可以再擺東西', `${placeable.length}/${chairPos.length}`);
+    // 椅子已經不是獨立品項：驗證每個椅子格都回到「空的可通行地板」
+    const chairFree = chairPos.filter((c) => {
+      if (L2.tiles[c.y * L2.gridW + c.x] !== 'floor') return false;
+      return !L2.items.some((i) => c.x >= i.x && c.x < i.x + (i.w || 1) && c.y >= i.y && c.y < i.y + (i.h || 1));
+    });
+    ok(chairFree.length === chairPos.length, '每一個椅子格都回到空的可行走地板', `${chairFree.length}/${chairPos.length}`);
 
     const refund = Math.round(furniturePrice(typeId) / 2);
     ok(st().cash === cashBefore + refund, `退款只退一次（${typeId} 半價 NT$ ${refund}）`, `cash ${cashBefore} → ${st().cash}`);
@@ -437,8 +489,8 @@ async function run() {
     ok(seatCountNow() === seatsBefore - wantChairs, '重複刪除不會再動座位數', String(seatCountNow()));
   }
 
-  await deleteGroupTest('table_4b', 4);
-  await deleteGroupTest('table_8b', 8);
+  await deleteGroupTest('table_set_4b', 4);
+  await deleteGroupTest('table_set_8b', 8);
 
   // 這兩項測試會把桌子拆掉，先重開一局再驗「起始平面圖」的完整性
   store.dispatch({ type: 'NEW_GAME', seed: 20240101 });
@@ -479,12 +531,46 @@ async function run() {
       }
     }
     ok(short.length === 0, '每張桌子都配滿座位且全部连通大門與出餐口', short.slice(0, 4).join(' / '));
-    const t8item = L.items.find((i) => i.typeId === 'table_8b');
-    ok(!!t8item, '起始平面圖有一張 table_8b');
+    const t8item = L.items.find((i) => i.typeId === 'table_set_8b');
+    ok(!!t8item, '起始平面圖有一張 table_set_8b');
     if (t8item) {
       const rec = st().sim.tables.find((x) => x.uid === t8item.uid);
       ok(!!rec && rec.seats.length === 8 && rec.seats.filter((s) => s.reachDoor && s.reachPass).length === 8,
-        'table_8b 有 8 個可用座位', rec ? `${rec.seats.length} 席／可用 ${rec.seats.filter((s) => s.reachDoor && s.reachPass).length}` : '找不到座位紀錄');
+        'table_set_8b 有 8 個可用座位', rec ? `${rec.seats.length} 席／可用 ${rec.seats.filter((s) => s.reachDoor && s.reachPass).length}` : '找不到座位紀錄');
+    }
+  }
+
+  /* ---------- 9b. 浮動工具列「拆除」→ 確認視窗：完整玩家路徑 ---------- */
+  /* ---------- 9a-2. 合併模型：購買／放置／拆除一張桌椅套組（reducer path） ---------- */
+  {
+    const L0 = st().layout;
+    let spot = null;
+    for (let y = 1; y < L0.gridH - 1 && !spot; y++) for (let x = 1; x < L0.gridW - 1 && !spot; x++) {
+      if (canPlace(L0, 'table_set_2a', x, y).ok) spot = { x, y };
+    }
+    ok(!!spot, '找得到可放 table_set_2a 的位置', spot ? `(${spot.x},${spot.y})` : '');
+    if (spot) {
+      const beforeItems = L0.items.length;
+      const beforeSeats = seatCountNow();
+      const beforeCash = st().cash;
+      const uidsBefore = new Set(L0.items.map((i) => i.uid));
+      const res = store.dispatch({ type: 'PLACE_FURNITURE', typeId: 'table_set_2a', x: spot.x, y: spot.y });
+      await sleep(240);
+      ok(res.ok === true, 'PLACE_FURNITURE 可以購買並放置桌椅套組', String(res.info || res.error));
+      const placed = st().layout.items.find((i) => !uidsBefore.has(i.uid) && i.typeId === 'table_set_2a');
+      ok(!!placed, '新桌椅套組出現在 layout');
+      ok(placed && Array.isArray(placed.chairs) && placed.chairs.length > 0, '新桌椅套組自帶 chairs 資料', placed ? `${placed.chairs ? placed.chairs.length : 0} 張` : '');
+      ok(st().layout.items.length === beforeItems + 1, '一次購買只增加 1 個傢俱品項（椅子不是獨立 item）', `${beforeItems} → ${st().layout.items.length}`);
+      ok(seatCountNow() === beforeSeats + (placed && placed.chairs ? placed.chairs.length : 0), '座位數反映套組的椅子', `${beforeSeats} → ${seatCountNow()}`);
+      ok(st().cash < beforeCash, '購買桌椅套組會扣款', `${beforeCash} → ${st().cash}`);
+      if (placed) {
+        const rec = st().sim.tables.find((x) => x.uid === placed.uid);
+        ok(!!rec && rec.seats.length === (placed.chairs ? placed.chairs.length : -1), 'sim.tables 的座位數和 chairs 一致', rec ? `${rec.seats.length} 席` : '找不到');
+        const r2 = store.dispatch({ type: 'REMOVE_FURNITURE', uid: placed.uid });
+        await sleep(200);
+        ok(r2.ok === true && !st().layout.items.some((i) => i.uid === placed.uid), '桌椅套組可以用一個 uid 拆除');
+        ok(seatCountNow() === beforeSeats, '拆除後座位數回到原本', `${seatCountNow()} / ${beforeSeats}`);
+      }
     }
   }
 
@@ -496,7 +582,7 @@ async function run() {
     await sleep(140);
     const coords = [...doc.querySelectorAll('#log .info')].length; // 只是保底，不影響判定
     void coords;
-    const cand = st().layout.items.filter((i) => { const d = FURNITURE.find((f) => f.id === i.typeId); return d && (d.category === 'chair' || d.category === 'decor' || d.category === 'table'); });
+    const cand = st().layout.items.filter((i) => { const d = FURNITURE.find((f) => f.id === i.typeId); return d && (d.category === 'decor' || d.category === 'table'); });
     let picked = null; let clickedTile = null;
     for (const item of cand) {
       const pt = clientOf(item.x, item.y);
@@ -509,11 +595,11 @@ async function run() {
       const def = FURNITURE.find((f) => f.id === picked.typeId);
       const cashBefore = st().cash;
       const itemsBefore = st().layout.items.length;
-      const group = [picked.uid, ...(picked.chairUids || [])];
+      const group = [picked.uid]; // 合併後椅子是套組資料，不是獨立 item
       const done = await deleteViaToolbar(picked, def ? def.name : picked.typeId);
       ok(done, '工具列拆除流程走完（含確認視窗）');
       ok(!st().layout.items.some((i) => i.uid === picked.uid), '被點到的傢俱真的從 layout 消失');
-      ok(group.every((u) => !st().layout.items.some((i) => i.uid === u)), '它連同自己的椅子一起被移除（一組）', `一組 ${group.length} 件`);
+      ok(group.every((u) => !st().layout.items.some((i) => i.uid === u)), '它連同自己的椅子一起被移除（一組）', `一組 ${group.length} 件（椅子是套組資料）`);
       ok(st().layout.items.length === itemsBefore - group.length, `一次操作移除 ${group.length} 件`, `${itemsBefore} → ${st().layout.items.length}`);
       ok(st().cash === cashBefore + Math.round((def ? def.price : 0) / 2), '退款只退一次（半價）', `${cashBefore} → ${st().cash}`);
       ok(chairStats().orphans === 0, '走完玩家刪除流程後仍然沒有孤兒椅', String(chairStats().orphans));
@@ -555,8 +641,8 @@ async function run() {
   /* ---------- 11. 全場沒有孤兒椅（桌子被刪、椅子留著） ---------- */
   {
     const s = chairStats();
-    ok(s.chairs > 0, '場上有自動配來的椅子', String(s.chairs));
-    ok(s.linked === s.chairs, '每張椅子都有歸屬（tableUid / chairFor）', `${s.linked}/${s.chairs}`);
+    ok(s.chairs > 0, '桌椅套組都有附椅子（item.chairs）', String(s.chairs));
+    ok(s.linked === s.chairs, '每張椅子都屬於某張桌子（套組資料）', `${s.linked}/${s.chairs}`);
     ok(s.orphans === 0, '全場沒有孤兒椅', String(s.orphans));
     const t = pickAnyTable();
     const r = store.dispatch({ type: 'REMOVE_FURNITURE', uid: t.uid });
@@ -564,13 +650,13 @@ async function run() {
     const s2 = chairStats();
     ok(r.ok && s2.orphans === 0, '刪除桌子後全場仍然沒有孤兒椅', `orphans=${s2.orphans}`);
     const L2 = st().layout;
-    const bad = L2.items.filter((i) => /^chair/.test(String(i.typeId)) && (i.tableUid || i.chairFor)
-      && !L2.items.some((j) => j.uid === (i.tableUid || i.chairFor)));
-    ok(bad.length === 0, '沒有任何椅子指向不存在的桌子', bad.slice(0, 3).map((i) => i.uid).join(','));
-    // 存檔／讀檔後歸屬關係仍在（桌椅關聯是資料欄位，不是執行期暫時狀態）
+    const tablesWithoutChairs = L2.items.filter((i) => categoryOf(i.typeId) === 'table'
+      && (!Array.isArray(i.chairs) || i.chairs.length === 0));
+    ok(tablesWithoutChairs.length === 0, '每張桌子都帶著自己的 chairs 資料', tablesWithoutChairs.slice(0, 3).map((i) => i.typeId + '@' + i.x + ',' + i.y).join(','));
+    // 存檔／讀檔後 chairs 資料仍在（桌椅關聯是資料欄位，不是執行期暫時狀態）
     const serial = JSON.parse(JSON.stringify(L2.items));
-    const lost = serial.filter((i) => /^chair/.test(String(i.typeId)) && !(i.tableUid || i.chairFor));
-    ok(lost.length === 0, '序列化後椅子的歸屬欄位還在（存讀檔安全）', String(lost.length));
+    const lost = serial.filter((i) => categoryOf(i.typeId) === 'table' && (!Array.isArray(i.chairs) || i.chairs.length === 0));
+    ok(lost.length === 0, '序列化後桌椅套組的 chairs 資料還在（存讀檔安全）', String(lost.length));
   }
 
   finish();

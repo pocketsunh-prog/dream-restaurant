@@ -43,8 +43,9 @@ export {
 const LAMP_ARTS = { lamp: 1, ceiling_lamp: 1, lantern_string: 1, neon_sign: 1, tv: 1 };
 /** 緊鄰牆壁時要改成「壁掛」的美術 key（裝飾品躺在地上的 bug）。 */
 const WALL_MOUNT_ARTS = {
-  painting: 1, neon_sign: 1, lantern_string: 1, clock: 1, banner: 1, mirror: 1,
+  painting: 1, painting_landscape: 1, photo_wall: 1, neon_sign: 1, lantern_string: 1, clock: 1, banner: 1, mirror: 1,
   menu_board: 1, tv: 1, infrared: 1, aircon: 1, cctv: 1, hand_dryer: 1, urinal: 1,
+  fire_system: 1, security_host: 1,
 };
 /** 坐姿／用餐姿勢對應的顧客狀態。 */
 const SEATED_POSE_STATES = { SEATED: 'seated', ORDERING: 'seated', WAITING_FOOD: 'seated', PAYING: 'seated', EATING: 'eat' };
@@ -1406,25 +1407,14 @@ export class FloorRenderer {
     // 舊版椅子是獨立品項、靠 tableUid/chairFor 找到母桌再整張往外推 18px；
     // 合併之後每個座位都有自己的格子與面向，直接依座標畫就好，也不需要推。
     const chairSeats = isTable && Array.isArray(item.chairs) ? item.chairs : [];
-    const chairKey = tableDef && /_b$/.test(String(item.typeId)) ? 'chair_soft' : 'chair_wood';
-    const box = drawFurniture(ctx, item.typeId, c.px, c.py, {
-      w, h,
-      rot: item.rot,
-      frame,
-      broken: !!item.broken || (isStove && !!(eq && eq.stove)),
-      seats: num(item.seats, 0),
-      durability: num(item.durability, 100),
-      occupied: this._occ ? (this._occ[item.uid] | 0) : 0,
-      dishes,
-      wall,
-      accent,
-      // 光影開關：傢俱的接觸陰影
-      shadows: fxx.shadows,
-      out: rec.box,
-    });
-    // 套組自帶的椅子：一個座位一張，空椅收進去、有人坐就往外拉
-    for (let si = 0; si < chairSeats.length; si++) {
-      const seat = chairSeats[si];
+    const idStr = String(item.typeId);
+    // 桌椅套組的風格：`_b`（2b/4b/6b/8b）＝白桌巾＋軟墊椅；`_a`（2a/4a/6a）＝夜市木桌椅。
+    // 之前的正則 /_b$/ 只比對「以 _b 結尾」，實際 id 是 table_set_4b，永遠不會成立。
+    const isSoftChair = /b$/.test(idStr);
+    const chairKey = isSoftChair ? 'chair_soft' : 'chair_wood';
+    // fashion（2b/4b）青綠絨布、mall（6b/8b）酒紅＋金釘。
+    const chairTone = /(?:2b|4b)$/.test(idStr) ? 'teal' : /(?:6b|8b)$/.test(idStr) ? 'red' : null;
+    const drawSeat = (seat) => {
       const occupied = !!(this._seats && this._seats.has(`${Math.round(num(seat.x, 0))},${Math.round(num(seat.y, 0))}`));
       const cc = this.footprintCenter(num(seat.x, 0), num(seat.y, 0), 1, 1);
       drawFurniture(ctx, chairKey, cc.px, cc.py, {
@@ -1433,11 +1423,44 @@ export class FloorRenderer {
         frame,
         broken: false,
         shadows: fxx.shadows,
+        tone: chairTone,
         variant: (hashCode32(Math.round(num(seat.x, 0)) * 73856093 ^ (Math.round(num(seat.y, 0)) * 19349663)) >>> 5) & 3,
         seatPull: occupied ? -30 : 22,
         seatOccupied: occupied,
       });
+    };
+    // 畫家演算法：椅背朝鏡頭的椅子（面向 S/E）在桌子後面，要先畫；面向 N/W 的椅子在桌前，後畫。
+    // （Android 版也是同一個順序：back → 桌 → front。）
+    const backChairs = [];
+    const frontChairs = [];
+    for (let si = 0; si < chairSeats.length; si++) {
+      const seat = chairSeats[si];
+      const facing = String(seat.facing || 'S');
+      if (facing === 'S' || facing === 'E') backChairs.push(seat);
+      else frontChairs.push(seat);
     }
+    const byDepth = (a, b) => (num(a.x, 0) + num(a.y, 0)) - (num(b.x, 0) + num(b.y, 0));
+    backChairs.sort(byDepth);
+    frontChairs.sort(byDepth);
+    for (let si = 0; si < backChairs.length; si++) drawSeat(backChairs[si]);
+    const box = drawFurniture(ctx, item.typeId, c.px, c.py, {
+      w, h,
+      rot: item.rot,
+      frame,
+      broken: !!item.broken || (isStove && !!(eq && eq.stove)),
+      seats: num(item.seats, 0),
+      durability: num(item.durability, 100),
+      // 座位／桌面變化（0..3）：依物件座標 hash，決定花飾花色、坐墊色等
+      variant: (hashCode32(Math.round(num(item.x, 0)) * 73856093 ^ (Math.round(num(item.y, 0)) * 19349663)) >>> 5) & 3,
+      occupied: this._occ ? (this._occ[item.uid] | 0) : 0,
+      dishes,
+      wall,
+      accent,
+      // 光影開關：傢俱的接觸陰影
+      shadows: fxx.shadows,
+      out: rec.box,
+    });
+    for (let si = 0; si < frontChairs.length; si++) drawSeat(frontChairs[si]);
     void S;
     if (box && this._hitItemsN < 512) {
       rec.item = item;
@@ -1644,7 +1667,8 @@ export class FloorRenderer {
       stature: kind === 4 ? memberStature(ref, e.idx | 0) : 0,
       kind: kind === 1 ? ref.type : null,
       uniform: kind === 2 ? (ref.role === 'chef' ? 'chef' : 'waiter') : null,
-      mood: num(ref.mood, 0) < -20 ? 'angry' : null,
+      // 心情數值（客人）→ 讓臉部表情（笑／平／難過／生氣）跟著變化
+      mood: kind === 1 ? num(ref.mood, 0) : null,
       out: rec.box,
     });
     if (box && this._hitPeopleN < 512) {

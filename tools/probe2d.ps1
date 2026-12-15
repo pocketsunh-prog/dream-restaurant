@@ -8,7 +8,7 @@ $ud = Join-Path $env:TEMP 'dsh2d_probe'
 if (Test-Path $ud) { Remove-Item -Recurse -Force $ud -ErrorAction SilentlyContinue }
 $tmp = Join-Path $env:TEMP 'dsh2d_probe_dom.html'
 if (Test-Path $tmp) { Remove-Item -Force $tmp }
-$url = 'http://127.0.0.1:8080/' + $Page
+$url = 'http://127.0.0.1:8082/' + $Page
 $cmd = '"' + $chrome + '" --headless=new --disable-gpu --no-sandbox --timeout=45000 --virtual-time-budget=15000 --user-data-dir="' + $ud + '" --dump-dom "' + $url + '" > "' + $tmp + '" 2>nul'
 cmd /c $cmd
 Start-Sleep -Milliseconds 700
@@ -28,3 +28,4 @@ if ($Shot -ne '') {
   cmd /c $bat 2>&1 | Out-Null
   if (Test-Path $outPath) { 'SHOT OK ' + $outPath + ' ' + (Get-Item $outPath).Length }
 }
+

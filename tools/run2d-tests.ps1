@@ -1,6 +1,6 @@
 param(
-  [string]$Base = 'http://127.0.0.1:8080',
-  [int]$Budget = 45000,
+  [string]$Base = 'http://127.0.0.1:8082',
+  [int]$Budget = 60000,
   [string]$Only = ''
 )
 $ErrorActionPreference = 'Continue'
@@ -46,3 +46,6 @@ foreach ($t in $tests) {
   }
   Write-Output ''
 }
+
+
+
